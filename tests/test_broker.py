@@ -44,7 +44,7 @@ class BrokerProtocolTest(unittest.TestCase):
         self.dir = Path(self.temp.name)
 
     def test_ui_process_never_loads_credential_modules(self):
-        code = ("import sys, widget; bad = [m for m in ('providers.claude', 'providers.codex', 'providers.gemini', 'providers.anthropic_api',"
+        code = ("import sys, widget; bad = [m for m in ('providers.claude', 'providers.codex', 'providers.gemini', 'providers.anthropic_api', 'providers.higgsfield',"
                 " 'providers.common', 'provider_worker') if m in sys.modules]; print(bad)")
         home = str(self.dir)  # import 가 실제 설정 폴더를 만들지 않게
         env = {**os.environ, "APPDATA": home, "HOME": home, "USERPROFILE": home}

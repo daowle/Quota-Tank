@@ -13,7 +13,8 @@ from PyInstaller.archive.readers import CArchiveReader
 
 PRIVATE = {"auth.json", ".credentials.json", "config.json", "history.jsonl", "cost_cache.json", ".env"}
 # The credential broker must ship, or every usage query fails in the packaged app.
-REQUIRED_MODULES = {"provider_worker", "providers.claude", "providers.codex", "providers.gemini", "providers.anthropic_api"}
+REQUIRED_MODULES = {"provider_worker", "providers.claude", "providers.codex", "providers.gemini", "providers.anthropic_api",
+                    "providers.higgsfield"}
 
 
 def archive_names(exe):

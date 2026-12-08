@@ -51,7 +51,7 @@ class AccountsTest(unittest.TestCase):
 
         source = ast.parse((ROOT / "widget.py").read_text(encoding="utf-8"))
         names = {"Api", "Core", "card_order", "new_profile_dir", "launch_login", "stop_login", "find_cli"}
-        self.ns = dict(MAC=False, os=SimpleNamespace(environ={"PATH": "x"}, pathsep=";", path=__import__("ntpath")), sys=SimpleNamespace(platform="win32"),
+        self.ns = dict(service_on=lambda cfg, k: cfg.get(f"{k}_enabled", k == "gpt") if k in ("gpt", "gemini") else True, OPTIONAL=("gpt", "gemini"), MAC=False, os=SimpleNamespace(environ={"PATH": "x"}, pathsep=";", path=__import__("ntpath")), sys=SimpleNamespace(platform="win32"),
                        shutil=SimpleNamespace(which=lambda name, path: rf"C:\cli\{name}.exe"), subprocess=mock.MagicMock(),
                        login_supported=lambda p: (True, ""),
 Path=Path, json=json, uuid=uuid, re=re, HOME=self.home, threading=threading, time=time,
@@ -386,6 +386,24 @@ Path=Path, json=json, uuid=uuid, re=re, HOME=self.home, threading=threading, tim
         self.assertEqual(self.api.set_gemini_enabled(True), {"ok": True})
         self.assertEqual(self.app.next_at["gemini"], 1)
         self.assertEqual(self.app.limited["gemini"], 1)
+
+    def test_default_codex_file_turns_the_codex_card_on(self):
+        self.app.cfg["gpt_enabled"] = False
+        self.assertEqual(self.api.add_account("gpt", "", self.credentials("gpt", ".codex", "me@example.com")), {"ok": True})
+        self.assertTrue(self.app.cfg["gpt_enabled"])
+        self.assertEqual(self.app.cfg.get("accounts", []), [])  # 계정을 더하지 않는다
+        # 켜진 뒤 같은 파일은 이미 연결된 계정이다
+        self.assertIn("error", self.api.add_account("gpt", "", self.credentials("gpt", ".codex", "me@example.com")))
+
+    def test_codex_toggle_like_gemini(self):
+        self.app.cfg["gpt_enabled"] = False
+        self.assertIn("error", self.api._set_service("claude", False))  # Claude 는 끌 수 없다
+        self.assertIn("error", self.api.set_gpt_enabled("yes"))
+        self.assertEqual(self.api.set_gpt_enabled(True), {"ok": True})
+        self.assertTrue(self.app.cfg["gpt_enabled"])
+        self.app.data["gpt"] = 1
+        self.assertEqual(self.api.set_gpt_enabled(False), {"ok": True})
+        self.assertNotIn("gpt", self.app.data)
 
     def test_gemini_visibility_and_disabling_the_last_visible_ring(self):
         self.app.cfg["compact_hidden"] = ["claude", "gpt", "gemini"]

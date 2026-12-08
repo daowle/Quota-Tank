@@ -2,15 +2,11 @@
 import base64
 import copy
 import hashlib
-import hmac
-import ipaddress
 import json
 import math
 import mimetypes
 import os
 import re
-import secrets
-import socket
 import sys
 import tempfile
 import threading
@@ -18,7 +14,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 _SAVE_LOCK = threading.Lock()
-ASSETS = ("main.html", "insights.html", "remote.html", "common.js", "common.css", "icon.ico",
+ASSETS = ("main.html", "insights.html", "common.js", "common.css", "icon.ico",
           "reset.wav", "fonts/PretendardVariable.woff2", "fonts/LICENSE.txt")
 
 
@@ -87,9 +83,6 @@ def protect_window(win):
 
 APP_NAME = "QuotaTank"
 LEGACY_APP_NAME = "AIUsageWidget"  # 이름을 바꾸기 전 설정·기록 폴더
-REMOTE_PORT = 47113  # 폰에서 보기: 폰에 저장한 주소가 바뀌지 않게 고정한다
-REMOTE_TOKEN = re.compile(r"[a-km-np-z2-9]{12}")  # 주소에 들어가는 열쇠. 폰에서 직접 칠 수 있게 헷갈리는 글자(l·o·0·1)를 뺐다
-REMOTE_STATIC = ("common.js", "common.css", "icon.ico")  # 폰에서 보기 화면이 쓰는 파일
 
 
 def app_dirs(home=None):
@@ -158,14 +151,6 @@ def config_values(defaults, raw):
         cfg["credit_day"] = raw["credit_day"]  # API 크레딧 결제일(0 = 끔)
     if "credit_amount" in cfg and raw.get("credit_amount") in (100, 200) and type(raw["credit_amount"]) is int:
         cfg["credit_amount"] = raw["credit_amount"]
-    if "cycle_times" in cfg:
-        cfg["cycle_times"] = cycle_times(raw.get("cycle_times"))
-    token = raw.get("remote_token")
-    if isinstance(token, str) and REMOTE_TOKEN.fullmatch(token):
-        cfg["remote_token"] = token
-    text = raw.get("resume_text")
-    if isinstance(text, str) and 0 < len(text) <= 200 and all(ord(c) >= 32 for c in text):
-        cfg["resume_text"] = text
     anchor = raw.get("anchor")
     if isinstance(anchor, list) and len(anchor) == 3 and anchor[0] in ("east", "west") and all(finite(v, -100000, 100000) for v in anchor[1:]):
         cfg["anchor"] = anchor
@@ -243,112 +228,6 @@ def usage_values(raw):
     return out
 
 
-def cycle_times(raw):
-    """사이클 예약 시각: 목록이나 "8:00, 13:30" 같은 글에서 올바른 시각만 골라 "HH:MM" 으로 맞추고, 겹치는 것을 빼 이른 순서로 4개까지."""
-    if isinstance(raw, str):
-        raw = re.split(r"[\s,;]+", raw[:200])
-    out = set()
-    for item in raw[:40] if isinstance(raw, list) else []:
-        m = isinstance(item, str) and re.fullmatch(r"([01]?[0-9]|2[0-3]):([0-5][0-9])", item.strip())
-        if m:
-            out.add(f"{int(m[1]):02d}:{m[2]}")
-    return sorted(out)[:4]
-
-
-def new_remote_token():
-    return "".join(secrets.choice("abcdefghijkmnpqrstuvwxyz23456789") for _ in range(12))
-
-
-def in_tailnet(ip):
-    """Tailscale 이 기기에 주는 IPv4 대역(100.64.0.0/10)인지."""
-    try:
-        return ipaddress.ip_address(ip) in ipaddress.ip_network("100.64.0.0/10")
-    except (TypeError, ValueError):
-        return False
-
-
-def tailnet_ip():
-    """이 PC 의 Tailscale IPv4. 연결돼 있지 않으면 None.
-    Tailscale 안내 주소(100.100.100.100)로 나가는 길의 출발 주소를 묻는다. UDP connect 는 패킷을 보내지 않고 호스트 이름 조회도 없다."""
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect(("100.100.100.100", 9))
-            ip = s.getsockname()[0]
-    except OSError:
-        return None
-    return ip if in_tailnet(ip) else None
-
-
-def remote_values(cards, svc, err, stale_after, day_hour=6):
-    """폰에서 보기로 내보내는 값: 카드 이름·서비스 종류·사용률·리셋 시각·이번 5시간 창의 기록·오류 문구만.
-    이메일·로그인 파일 경로·설정·비용은 넣지 않는다. cards: [(키, 이름, 서비스)]"""
-    out = []
-    for key, name, kind in cards[:23]:
-        d = svc.get(key)
-        card = {"name": str(name)[:80], "kind": kind if kind in ("claude", "gpt", "gemini") else ""}
-        if isinstance(err.get(key), str):
-            card["err"] = err[key][:120]
-        if isinstance(d, dict) and percent(d.get("u5")) is not None and percent(d.get("uw")) is not None:
-            card.update(u5=percent(d["u5"]), uw=percent(d["uw"]), src="live" if d.get("src") == "live" else "log")
-            for k in ("r5", "rw", "observed_at"):
-                card[k] = d[k] if finite(d.get(k), 0, 32503680000) else None
-            for k in ("has5", "hasw"):  # 5시간·주간 창이 없는 계정(Claude Max·Codex 주간 전용)
-                if type(d.get(k)) is bool:
-                    card[k] = d[k]
-            if percent(d.get("day0")) is not None:  # 오늘 쓸 몫의 출발점(하루 기준 시각의 주간 사용률)
-                card["day0"] = percent(d["day0"])
-            hist = d.get("hist")
-            card["hist"] = [[p[0], percent(p[1])] for p in (hist[-400:] if isinstance(hist, list) else [])
-                            if isinstance(p, (list, tuple)) and len(p) == 2
-                            and finite(p[0], 0, 32503680000) and percent(p[1]) is not None]
-        out.append(card)
-    return {"cards": out, "stale_after": stale_after if finite(stale_after, 0, 86400) else 180,
-            "day_hour": day_hour if type(day_hour) is int and 0 <= day_hour <= 23 else 6}
-
-
-def remote_app(root, origin, token, state):
-    """폰에서 보기: 읽기 전용 WSGI. 주소의 첫 칸이 토큰과 같아야 화면(remote.html)·정적 파일 셋·사용량 JSON 을 준다.
-    브리지·설정·파일 경로는 없다. state() 가 돌려준 값을 그대로 JSON 으로 내보내므로 부르는 쪽이 remote_values 를 거친다.
-    origin: 서버를 띄운 "Tailscale 주소:포트". 다른 Host 로 온 요청(DNS 리바인딩)은 거부한다."""
-    if not REMOTE_TOKEN.fullmatch(token):
-        raise ValueError("Invalid token")
-    html = (root / "remote.html").read_text(encoding="utf-8").replace("\r\n", "\n")
-    hashes = ["'sha256-" + base64.b64encode(hashlib.sha256(s.encode()).digest()).decode() + "'"
-              for s in re.findall(r"<script>([\s\S]*?)</script>", html)]
-    policy = ("default-src 'none'; script-src 'self' " + " ".join(hashes)
-              + "; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'; "
-              "object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
-    static = {name: (root / name).read_bytes() for name in REMOTE_STATIC}
-    page = html.encode("utf-8")
-
-    def app(env, start_response):
-        status, mime, body, extra = "404 Not Found", "text/plain", b"Not Found", []
-        parts = env.get("PATH_INFO", "/").split("/", 2)
-        if (env.get("HTTP_HOST") == origin and env.get("REQUEST_METHOD") in ("GET", "HEAD") and len(parts) > 1
-                and hmac.compare_digest(parts[1].encode("utf-8", "replace"), token.encode())):
-            rest = parts[2] if len(parts) == 3 else None
-            if rest is None:  # 끝의 / 를 빼고 친 주소: 상대 경로가 맞게 붙여 준다
-                status, body, extra = "308 Permanent Redirect", b"", [("Location", f"/{token}/")]
-            elif rest == "":
-                status, mime, body = "200 OK", "text/html; charset=utf-8", page
-            elif rest == "state.json" and env.get("HTTP_SEC_FETCH_SITE", "same-origin") == "same-origin":
-                try:
-                    body = json.dumps(state(), ensure_ascii=False, allow_nan=False).encode("utf-8")
-                    status, mime = "200 OK", "application/json; charset=utf-8"
-                except Exception:
-                    status, body = "500 Internal Server Error", b"Error"
-            elif rest in static:
-                status, mime, body = "200 OK", mimetypes.guess_type(rest)[0] or "application/octet-stream", static[rest]
-                extra = [("Cache-Control", "private, max-age=3600")]
-        start_response(status, [
-            ("Content-Type", mime), ("Content-Length", str(len(body))),
-            ("Content-Security-Policy", policy), ("X-Content-Type-Options", "nosniff"),
-            ("Referrer-Policy", "no-referrer"), ("Permissions-Policy", "camera=(), microphone=(), geolocation=()"),
-            *(extra or [("Cache-Control", "no-store")])])
-        return [b"" if env.get("REQUEST_METHOD") == "HEAD" else body]
-    return app
-
-
 def page_app(root, page, allow_eval=False):
     """Read-only WSGI: exact public assets only, no filesystem or Python API routes.
     allow_eval: macOS only. pywebview returns every bridge call's value through window.evaluate_js, which wraps
@@ -386,26 +265,13 @@ def page_app(root, page, allow_eval=False):
     return app
 
 
-def _serve(app, host, port, timeout=None, max_conn=None):
+def _serve(app, host, port):
     import socketserver
     from wsgiref.simple_server import WSGIRequestHandler, WSGIServer
-    slots = threading.BoundedSemaphore(max_conn) if max_conn else None
 
     class Server(socketserver.ThreadingMixIn, WSGIServer):
         daemon_threads = True
         allow_reuse_address = sys.platform != "win32"  # 윈도우의 SO_REUSEADDR 는 남이 쓰는 포트에도 겹쳐 붙는다
-
-        def process_request(self, request, client_address):
-            if slots and not slots.acquire(blocking=False):  # 동시 연결이 꽉 찼으면 스레드를 만들지 않고 닫는다
-                return self.shutdown_request(request)
-            super().process_request(request, client_address)
-
-        def process_request_thread(self, request, client_address):
-            try:
-                super().process_request_thread(request, client_address)
-            finally:
-                if slots:
-                    slots.release()
 
         def server_bind(self):
             socketserver.TCPServer.server_bind(self)  # HTTPServer.server_bind 의 getfqdn 을 건너뛴다
@@ -415,7 +281,6 @@ def _serve(app, host, port, timeout=None, max_conn=None):
     class Handler(WSGIRequestHandler):
         def log_message(self, *args):  # 요청마다 stderr 에 찍지 않는다
             pass
-    Handler.timeout = timeout
 
     server = Server((host, port), Handler)
     server.set_app(app)
@@ -429,10 +294,3 @@ def serve_local(app):
     맥에서 DNS 설정에 따라 이 조회가 끝나지 않아 서버가 뜨지 않고 화면이 빈 채로 남는다."""
     return f"http://127.0.0.1:{_serve(app, '127.0.0.1', 0).server_port}/"
 
-
-def serve_remote(app, host, port):
-    """폰에서 보기 서버를 Tailscale 주소 하나에만 띄운다(0.0.0.0 이 아니다). 끌 때는 돌려준 서버의 shutdown·server_close.
-    포트를 다른 프로그램이 쓰고 있으면 OSError. 15초 동안 아무것도 보내지 않는 연결은 끊고, 동시 연결은 16개까지만 받는다."""
-    if not in_tailnet(host):
-        raise ValueError("Not a tailnet address")
-    return _serve(app, host, port, timeout=15, max_conn=16)

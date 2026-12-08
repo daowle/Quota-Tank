@@ -204,7 +204,7 @@ class WidgetWorkTest(unittest.TestCase):
         self.parked, self.refuse = {}, None
         from concurrent.futures import ThreadPoolExecutor, as_completed
         from hardening import usage_values
-        self.ns = dict(MAC=False, Path=Path, threading=threading, time=time, provider_meta=meta, provider_call=call,
+        self.ns = dict(service_on=lambda cfg, k: cfg.get(f"{k}_enabled", k == "gpt") if k in ("gpt", "gemini") else True, OPTIONAL=("gpt", "gemini"), MAC=False, Path=Path, threading=threading, time=time, provider_meta=meta, provider_call=call,
                        SERVICES=[(p.KEY, p.NAME, lambda key=p.KEY: call("fetch", key)) for p in meta.ALL],
                        ThreadPoolExecutor=ThreadPoolExecutor, as_completed=as_completed, usage_values=usage_values,
                        next_poll=lambda *a: (0, 0), save_config=mock.Mock(return_value=True),

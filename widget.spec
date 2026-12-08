@@ -14,12 +14,12 @@ a = Analysis(
     ["widget.py"],
     # Explicit allowlist: adding a credential/log file under web must not ship it.
     datas=[(str(Path("web") / name), str(Path("web") / name.parent)) for name in map(Path, (
-        "main.html", "insights.html", "remote.html", "common.js", "common.css", "icon.ico", "reset.wav",
+        "main.html", "insights.html", "common.js", "common.css", "icon.ico", "reset.wav",
         "fonts/PretendardVariable.woff2", "fonts/LICENSE.txt"))],
     # pystray 는 실행 중에 OS별 백엔드를 import 해서 PyInstaller 가 못 찾는다
     # 서비스 모듈은 자격 증명 브로커에서만 늦게 import 해서(providers/__init__.py) 이름을 적어 둔다
     hiddenimports=["pystray._darwin" if MAC else "pystray._win32", "provider_worker",
-                   "providers.claude", "providers.codex", "providers.gemini", "providers.anthropic_api"],
+                   "providers.claude", "providers.codex", "providers.gemini", "providers.anthropic_api", "providers.higgsfield"],
     excludes=["unittest", "pydoc", "test"],
 )
 pyz = PYZ(a.pure)

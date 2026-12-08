@@ -11,8 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import webview
-import qr
-from hardening import cycle_times, page_app, protect_window, serve_local
+from hardening import page_app, protect_window, serve_local
 
 MAC = sys.platform == "darwin"
 # 진단용: SMOKE_ALLOW_EVAL=0/1, SMOKE_HIDDEN=0/1 로 맥 CSP·숨긴 창 영향을 따로 본다
@@ -28,6 +27,7 @@ results = []
 page = sys.argv[1] if len(sys.argv) > 1 else "main.html"
 smoke_accounts = []
 smoke_gemini = False
+smoke_gpt = True  # 업데이트로 옮겨 온 사용자처럼 Codex 는 켜 둔다
 check_started = False
 
 
@@ -77,7 +77,7 @@ def switch_account(key):
 
 
 def card_order():
-    keys = ["claude", "gpt"] + (["gemini"] if smoke_gemini else []) + [a["id"] for a in smoke_accounts]
+    keys = ["claude"] + (["gpt"] if smoke_gpt else []) + (["gemini"] if smoke_gemini else []) + [a["id"] for a in smoke_accounts]
     return list(dict.fromkeys([k for k in smoke_order if k in keys] + keys))
 
 
@@ -93,6 +93,12 @@ def move_account(key, step):
 def set_gemini_enabled(enabled):
     global smoke_gemini
     smoke_gemini = enabled
+    return {"ok": True}
+
+
+def set_gpt_enabled(enabled):
+    global smoke_gpt
+    smoke_gpt = enabled
     return {"ok": True}
 
 
@@ -117,27 +123,6 @@ def reset_share_calibration():
     smoke_share["solo"].append("reset")
 
 
-smoke_remote = {"on": False}
-smoke_cycle = {"on": False, "times": []}
-
-
-def toggle_cycle_start():
-    smoke_cycle["on"] = not smoke_cycle["on"]
-    return smoke_cycle["on"]
-
-
-def set_cycle_times(text):
-    smoke_cycle["times"] = cycle_times(text)
-    return smoke_cycle["times"]
-
-
-
-def toggle_remote_view():
-    smoke_remote["on"] = not smoke_remote["on"]
-    url = "http://100.64.0.1:47113/abcdefghjkmn/" if smoke_remote["on"] else ""
-    return dict(on=smoke_remote["on"], url=url, qr=qr.rows(url) if url else [], msg="")
-
-
 NO5 = os.environ.get("SMOKE_NO5") == "1"
 
 
@@ -152,9 +137,17 @@ def state():
                                                               series=[[now - 1200, 4], [now - 600, 9], [now, 14.0]]))
     return dict(svc={"claude": sample}, err={}, fetched_at=now, status={}, accounts=list(smoke_accounts),
                 order=card_order(), names=dict(smoke_names), login=None, work=dict(smoke_work),
+                terms=[dict(id="1:a", name="site-1a", folder="site", state="busy", since=now - 300,
+                            use=dict(pct=12.4, usd=3.1, span="주간")),
+                       dict(id="2:b", name="api-2b", folder="api", state="idle", since=now - 30, done=now - 2),
+                       dict(id="3:c", name="docs-3c", folder="docs", state="idle", since=now - 7200)],
+                update="9.9.9", update_notes="바뀐 점\n• 새 기능", update_cmd='git -C "C:/x" pull --ff-only',
+                update_url="https://github.com/daowle/Quota-Tank/releases/latest",
+                hf=dict(credits=2412.5, plan="ultra", granted_at=now - 7 * 86400, grant=3000.0, used=587.5, week=280.0,
+                        observed_at=now, next_grant=now + 23 * 86400, err=""),
                 cfg=dict(compact=False, topmost=False, startup=False, day_reset_hour=6,
-                         theme="dark", mac=False, compact_hidden=[], gemini_enabled=smoke_gemini,
-                         shared_split=smoke_share["on"], share_plan=smoke_share["plan"]))
+                         theme="dark", mac=False, compact_hidden=[], gemini_enabled=smoke_gemini, gpt_enabled=smoke_gpt,
+                         shared_split=smoke_share["on"], share_plan=smoke_share["plan"], hf_enabled=True))
 
 
 def fit(*args):
@@ -170,9 +163,10 @@ def theme():
 
 
 def insights():
-    now = time.time()
-    return dict(svc={}, samples=0, estimated=False, cost=None, days=30,
-                share=dict(plan="max5", src="base", k=0.494, windows=[dict(reset=now + 600, u=35, mine=9.4, others=25.6, m=19.1)]))
+    heat = [0] * 168
+    heat[9] = heat[33] = 2
+    return dict(svc=dict(claude=dict(n=4, hits=1, first=540, heat=heat), gpt=dict(n=0, hits=0, first=None, heat=[0] * 168)),
+                samples=120, estimated=0, days=30, span_days=3, overlap_pct=12.5)
 
 
 def fit_insights(*args):
@@ -227,19 +221,42 @@ def check():
           const renderedData = document.body.innerText.includes('SmokePro') || document.body.innerText.includes('30');
           let compactLayout = true;
           let accountManagement = true;
+          let hfCard = true;
           const compact = document.getElementById('compact');
           if (compact) {
-            // 좁은 초기 창에서도 기본 링 두 개만 한 줄로 표시한다.
+            // 좁은 초기 창에서도 기본 링 두 개와 Higgsfield 고리만 한 줄로, 터미널 점 줄 너비는 더하지 않는다(빈 칸 없음).
             document.body.classList.add('compact');
+            await Promise.resolve();  // 보기를 바꾸면 바로(마이크로태스크) 고리 줄 너비로 맞춘다 — 그 사이 1초 갱신이 보기를 되돌리지 않게 작업 하나만 기다린다
             for (const width of [160, 184, 198, 300]) {
               document.body.style.width = width + 'px';
-              const rings = [...compact.querySelectorAll('.cmp:not(.hid) .ring')].map(el => el.getBoundingClientRect());
-              compactLayout = compactLayout && rings.length === 2 &&
+              const rings = [...compact.querySelectorAll('.cmp:not(.hid) .ring, .hfc:not([hidden]) .ring')].map(el => el.getBoundingClientRect());
+              compactLayout = compactLayout && rings.length === 3 &&
                 rings.every(r => Math.abs(r.top - rings[0].top) < 1) &&
-                Math.abs(compact.getBoundingClientRect().width - 136) < 1;
+                Math.abs(compact.getBoundingClientRect().width - 198) < 1;
             }
             document.body.style.width = '';
+            // 터미널 답변: 간단히 보기엔 세션마다 점, 자세히 보기엔 줄마다 이름·사용량 몫(많이 쓰는 세션이 위)
+            const term = document.querySelector('.svc.term');
+            compactLayout = compactLayout && compact.querySelectorAll('.cterm .td').length === 3 && compact.querySelectorAll('.cterm .td.ping').length === 1 && !!term && !term.hidden &&
+              term.querySelectorAll('.trow').length === 3 && term.querySelector('.trow em.hot') === term.querySelector('.trow em') &&
+              term.querySelector('.pill').textContent === '주간 중 12%' && !term.innerText.includes('끝남') &&
+              term.querySelector('.trow').title.includes('답변 중 · 5분') &&
+              term.querySelector('.trow em.hot').textContent === '12%' && term.querySelectorAll('.trow em.hot').length === 1 &&
+              term.querySelector('.trow').getAttribute('role') === 'button';
             document.body.classList.remove('compact');
+            // Higgsfield 크레딧 카드: 남은 크레딧·플랜·지급 뒤 사용 막대·최근 7일 속도
+            const hf = document.querySelector('.svc.hf');
+            hfCard = !!hf && !hf.hidden && hf.querySelector('.cv').textContent === '2,413' &&
+              hf.querySelector('.pill').textContent === 'Ultra' && hf.querySelector('.cbar .v').textContent === '588 / 3,000' &&
+              hf.querySelector('.hi').hidden && hf.querySelector('.f2').title.includes('하루 40씩') && hf.querySelector('.f2').textContent.includes('지급일에') && !hf.innerText.includes('쯤') && document.getElementById('hf-on').checked &&
+              !compact.querySelector('.hfc').hidden && compact.querySelector('.hfc .p').textContent === '2.4k' &&
+              compact.querySelector('.hfc').title.startsWith('Higgsfield 2,413 크레딧 · 지급 23일 남음');
+            // 새 버전: 누르면 바뀐 내용과 업데이트 명령이 보인다
+            const updBtn = document.querySelector('.foot .upd'), box = document.getElementById('updbox');
+            updBtn.click();
+            hfCard = hfCard && !updBtn.hidden && !box.hidden && box.querySelector('.notes').textContent === '바뀐 점\\n• 새 기능' &&
+              box.querySelector('code').textContent === 'git -C "C:/x" pull --ff-only' && box.querySelector('.btn').textContent === '명령 복사';
+            updBtn.click();
             // 실제 버튼을 눌러 계정 추가(Gemini·브라우저 로그인)·이름 수정·순서 변경·삭제를 확인한다.
             const ids = () => [...document.querySelectorAll('#account-list .acct')].map(row => row.dataset.id).join(',');
             const waitFor = async predicate => {
@@ -365,22 +382,6 @@ def check():
               await waitUntil(() => document.getElementById('solo-l').textContent === '맞췄어요');
               document.querySelector('#menu [data-act="share-reset"]').click();
               await new Promise(resolve => setTimeout(resolve, 200));
-              ok('사이클 예약은 꺼져 있고 시각 칸 숨김', document.getElementById('cycle-row').hidden);
-              document.querySelector('#menu [data-act="cycle"]').click();
-              await waitUntil(() => !document.getElementById('cycle-row').hidden);
-              const times = document.getElementById('cycle-times');
-              times.value = '8:00, 25:00, 13:30 8:00'; times.dispatchEvent(new Event('change'));
-              await waitUntil(() => times.value === '08:00, 13:30');
-              ok('켜면 메뉴가 열린 채 받아들인 시각만 남음', document.body.classList.contains('menu') && document.querySelector('#menu [data-act="cycle"]').getAttribute('aria-checked') === 'true');
-              document.querySelector('#menu [data-act="cycle"]').click();
-              await waitUntil(() => document.getElementById('cycle-row').hidden);
-              ok('폰에서 보기는 꺼져 있고 주소 줄 숨김', document.getElementById('remote-l').hidden && document.querySelector('#menu [data-act="remote-copy"]').hidden);
-              document.querySelector('#menu [data-act="remote"]').click();
-              await waitUntil(() => document.getElementById('remote-l').textContent === 'http://100.64.0.1:47113/abcdefghjkmn/');
-              ok('켜면 메뉴가 열린 채 주소와 복사 단추가 보임', document.body.classList.contains('menu') && !document.getElementById('remote-l').hidden
-                 && !document.querySelector('#menu [data-act="remote-copy"]').hidden && document.querySelectorAll('#remote-qr svg path').length === 1 && document.querySelector('#remote-qr svg').getAttribute('viewBox') === '0 0 37 37' && document.querySelector('#menu [data-act="remote"]').getAttribute('aria-checked') === 'true');
-              document.querySelector('#menu [data-act="remote"]').click();
-              await waitUntil(() => document.getElementById('remote-l').hidden);
               document.querySelector('#scrim').click();
               menu('share');
             } catch (error) {
@@ -391,8 +392,8 @@ def check():
           window.pywebview.api.report({bridge: !!data.cfg,
           csp: !window.UNTRUSTED_EXECUTED, networkBlocked,
           navigationBlocked: location.hostname === '127.0.0.1',
-          renderedData, compactLayout, accountManagement, shareSplit,
-          shareBox: compact ? true : !!document.querySelector('#shbox .shw') && document.querySelector('#shbox .shw .v').textContent === '나 9% · 다른 곳 26%',
+          renderedData, compactLayout, accountManagement, shareSplit, hfCard,
+          patternPage: compact ? true : !document.querySelector('[role="tab"]') && document.querySelectorAll('#hm .c').length === 168 && document.getElementById('p0').innerText.includes('보통 첫 시작') && !document.getElementById('p0').innerText.includes('Codex'),
           content: document.body.innerText.length,
           errors: window.__smokeErrors || []});
         }, 300);
@@ -445,9 +446,8 @@ with tempfile.TemporaryDirectory() as temp:
             log("screencapture", subprocess.run(["screencapture", "-x", shot], capture_output=True, text=True).returncode)
     threading.Thread(target=probe, daemon=True).start()
     win.expose(state, fit, detail_size, theme, insights, fit_insights, report, trace,
-               login_options, start_login, cancel_login, rename_account, remove_account, move_account, switch_account, set_gemini_enabled,
-               toggle_shared_split, set_share_plan, calibrate_share, reset_share_calibration, toggle_remote_view,
-               toggle_cycle_start, set_cycle_times)
+               login_options, start_login, cancel_login, rename_account, remove_account, move_account, switch_account, set_gemini_enabled, set_gpt_enabled,
+               toggle_shared_split, set_share_plan, calibrate_share, reset_share_calibration)
     log("start", page, "allow_eval=", ALLOW_EVAL, "hidden=", HIDDEN)
     if not MAC:
         protect_window(win)
@@ -463,5 +463,5 @@ print(json.dumps(results))
 sys.exit(0 if results and results[0].get("bridge") and results[0].get("csp")
          and results[0].get("networkBlocked") and (MAC or results[0].get("navigationBlocked"))
          and results[0].get("renderedData") and results[0].get("compactLayout") and results[0].get("accountManagement")
-         and results[0].get("shareSplit") and results[0].get("shareBox") and (page != "main.html" or NO5 or smoke_share["solo"] == ["week", "h5", "reset"] and smoke_share["plan"] == "max20")
+         and results[0].get("shareSplit") and results[0].get("patternPage") and results[0].get("hfCard") and (page != "main.html" or NO5 or smoke_share["solo"] == ["week", "h5", "reset"] and smoke_share["plan"] == "max20")
          and results[0].get("content", 0) > 0 else 1)

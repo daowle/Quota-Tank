@@ -13,8 +13,8 @@ Claude · Codex(ChatGPT) · Gemini 구독의 5시간·주간 한도를 보여 �
 | `provider_worker.py` | 자격 증명 브로커: 토큰을 읽는 유일한 프로세스. 파이프로 정해진 질문만 받는다 |
 | `providers/<서비스>.py` | 토큰 읽기·사용량 조회(브로커에서만 불러온다) |
 | `providers/meta.py`, `codex_log.py`, `net.py` | 토큰과 무관한 서비스 정보·로그 해석·HTTPS 요청(화면 프로세스가 쓴다) |
-| `share.py`, `qr.py` | 순수 계산: 공유 사용량 나누기, 폰에서 보기 주소의 QR 코드 |
-| `hardening.py` | 입력 경계: 설정·기록 검증, 사용량 값 정리, 로컬 웹 서버·CSP, 폰에서 보기 서버(Tailscale 주소 전용), 브리지 메시지 검사, 설정 폴더 |
+| `share.py` | 순수 계산: 공유 사용량 나누기(세션별 한도 몫에도 쓴다) |
+| `hardening.py` | 입력 경계: 설정·기록 검증, 사용량 값 정리, 로컬 웹 서버·CSP, 브리지 메시지 검사, 설정 폴더 |
 | `web/` | 화면(HTML/CSS/JS). 파일 목록은 `hardening.ASSETS` 로 고정 |
 | `tools/` | 번들 검사, WebView2 스모크 테스트, MSIX 만들기 |
 | `tests/` | 단위 테스트(실제 계정·네트워크를 쓰지 않는다) |

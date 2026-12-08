@@ -47,7 +47,7 @@ function forecast(s, v, t) {
   if (rate == null) return { txt: '속도 측정 중' };
   if (rate === 0) return { txt: '90분간 사용 없음', rate };
   const eta = t + (100 - v.u5) / rate * 3600;
-  if (eta < s.r5) return { txt: `${hm(eta)} 소진 예상 · ${durShort(s.r5 - eta)} 공백`, warn: true, rate, eta };
+  if (eta < s.r5) return { txt: `${hm(eta)} 소진 예상`, warn: true, rate, eta };
   return { txt: `리셋 때 약 ${Math.min(100, v.u5 + rate * (s.r5 - t) / 3600).toFixed(0)}%`, rate };
 }
 // 주간 페이스: 지난 시간 비율만큼 썼으면 0, 더 썼으면 +(앞섬). 이 속도면 언제 바닥나는지도.
@@ -63,9 +63,9 @@ function weekly(s, v, t) {
   const tip = `이번 주 평균 속도 기준 · ${dayLabel(s.rw)} 리셋 (${durShort(left)} 남음) · 남은 ${days.toFixed(1)}일 동안 하루 ${budget.toFixed(1)}%p 이내 권장`;
   if (v.uw >= 100) return { txt: `주간 한도 도달 · ${dayLabel(s.rw)} 풀림`, detail: `${durShort(left)} 후 리셋`, warn: true, tip };
   if (eta && eta < s.rw) return { txt: `주간 ${dayLabel(eta)} 소진 예상`, detail: `${durShort(eta - t)} 후 · ${detail}`, warn: true, tip, eta };
-  if (el <= 43200) return { txt: '주간 소진 예측 준비 중 · 시작 12시간 후 표시', detail, tip };
+  if (el <= 43200) return { txt: '주간 예측은 12시간 뒤부터', detail, tip };
   const projected = v.uw / el * WEEK;
-  return { txt: `주간 리셋까지 여유 · 리셋 때 약 ${projected.toFixed(0)}% 예상`, detail, tip };
+  return { txt: `주간 리셋 때 약 ${projected.toFixed(0)}%`, detail, tip };
 }
 // 오늘 쓸 몫: 하루 기준 시각(day0 = 그때의 주간 사용률)에 남은 주간 한도를 리셋까지 남은 날수로 나눈다.
 // 하루 동안 고정이라 쓰는 만큼만 줄어든다. 리셋이 내일 기준 시각 전이면 남은 한도 전부가 오늘 몫

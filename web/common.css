@@ -1,4 +1,4 @@
-/* 공통 토큰 · 폰트 · 숫자 롤링. main.html / insights.html / remote.html 이 함께 쓴다.
+/* 공통 토큰 · 폰트 · 숫자 롤링. main.html / insights.html 이 함께 쓴다.
    바탕·글자·선·버튼은 무채색(검정·흰색·중립 회색)만 쓰고, 색은 어느 서비스인지 알려 주는 곳
    (링·막대·큰 숫자·작은 표식)에만 Claude 테라코타 · Codex 청록 · Gemini 파랑→보라로 넣는다.
    빨강(--crit)은 한도 가까움·오류 표시에만 쓴다. */
@@ -15,7 +15,7 @@
   --mine: #a78bfa; --ok: #30d158; --warn: #ff9f0a; --crit: #ff453a; --accent: #ffffff;
   --accent-bg: rgba(255,255,255,.10); --accent-line: rgba(255,255,255,.32); --crit-bg: rgba(255,69,58,.14); --crit-line: rgba(255,69,58,.45);
   --h0: #1c1c1e; --h1: #3a3a3c; --h2: #636366; --h3: #aeaeb2; --h4: #ffffff;
-  --claude: #e58b6c; --gpt: #30c79d; --gemini: #6f97ff; --gemini2: #b28dff;
+  --claude: #e58b6c; --gpt: #30c79d; --gemini: #6f97ff; --gemini2: #b28dff; --hf: #c3e23a;
   /* 링 위 시간 눈금 · 막대의 페이스 표시 */
   --mark: #d1d1d6; --mark-glow: .35; --pace: #d1d1d6;
   --f: "Pretendard Variable", Pretendard, -apple-system, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", "Malgun Gothic", sans-serif;
@@ -29,7 +29,7 @@
     --mine: #6d4fd8; --ok: #248a3d; --warn: #b25000; --crit: #d70015; --accent: #1d1d1f;
     --accent-bg: rgba(0,0,0,.06); --accent-line: rgba(0,0,0,.28); --crit-bg: rgba(215,0,21,.08); --crit-line: rgba(215,0,21,.35);
     --h0: #e8e8ed; --h1: #c7c7cc; --h2: #8e8e93; --h3: #48484a; --h4: #1d1d1f;
-    --claude: #cf6a45; --gpt: #0f9d7a; --gemini: #4e7cf6; --gemini2: #9b6cf0;
+    --claude: #cf6a45; --gpt: #0f9d7a; --gemini: #4e7cf6; --gemini2: #9b6cf0; --hf: #6b8a00;
     --mark: #ffffff; --mark-glow: .9; --pace: #1d1d1f; color-scheme: light;
   }
 }
@@ -39,7 +39,7 @@
   --mine: #6d4fd8; --ok: #248a3d; --warn: #b25000; --crit: #d70015; --accent: #1d1d1f;
   --accent-bg: rgba(0,0,0,.06); --accent-line: rgba(0,0,0,.28); --crit-bg: rgba(215,0,21,.08); --crit-line: rgba(215,0,21,.35);
   --h0: #e8e8ed; --h1: #c7c7cc; --h2: #8e8e93; --h3: #48484a; --h4: #1d1d1f;
-  --claude: #cf6a45; --gpt: #0f9d7a; --gemini: #4e7cf6; --gemini2: #9b6cf0;
+  --claude: #cf6a45; --gpt: #0f9d7a; --gemini: #4e7cf6; --gemini2: #9b6cf0; --hf: #6b8a00;
   --mark: #ffffff; --mark-glow: .9; --pace: #1d1d1f; color-scheme: light;
 }
 /* 서비스 색: --brand 는 단색(선·점), --fill 은 칠하는 곳(막대·큰 숫자). Gemini 만 파랑→보라 그라데이션 */

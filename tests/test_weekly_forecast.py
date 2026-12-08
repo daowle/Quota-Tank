@@ -32,7 +32,7 @@ class WeeklyForecastTest(unittest.TestCase):
 
     def test_safe_week_projects_usage_at_reset(self):
         result = self.forecast(20, 2 * 86400)
-        self.assertIn("리셋 때 약 70% 예상", result["txt"])
+        self.assertIn("리셋 때 약 70%", result["txt"])
         self.assertNotIn("eta", result)
         self.assertFalse(result.get("warn", False))
 
@@ -40,7 +40,7 @@ class WeeklyForecastTest(unittest.TestCase):
         for elapsed in (0, 3600, 43200):
             with self.subTest(elapsed=elapsed):
                 result = self.forecast(90, elapsed)
-                self.assertIn("예측 준비 중", result["txt"])
+                self.assertIn("12시간 뒤부터", result["txt"])
                 self.assertNotIn("eta", result)
         self.assertIn("소진 예상", self.forecast(90, 43201)["txt"])
 
@@ -51,8 +51,8 @@ class WeeklyForecastTest(unittest.TestCase):
         self.assertNotIn("eta", result)
 
     def test_zero_usage_and_exact_pace_are_safe(self):
-        self.assertIn("약 0% 예상", self.forecast(0, 86400)["txt"])
-        self.assertIn("약 100% 예상", self.forecast(50, 302400)["txt"])
+        self.assertIn("리셋 때 약 0%", self.forecast(0, 86400)["txt"])
+        self.assertIn("리셋 때 약 100%", self.forecast(50, 302400)["txt"])
 
     def test_missing_and_expired_windows_have_no_prediction(self):
         for result in (self.forecast(80, 86400, reset=False), self.forecast(80, 604800)):

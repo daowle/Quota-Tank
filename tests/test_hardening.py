@@ -33,11 +33,12 @@ class HardeningTests(unittest.TestCase):
                        save_share_state=self.saved_share.append,
                        valid_history=valid_history, finite=finite, usage_values=usage_values,
                        ThreadPoolExecutor=ThreadPoolExecutor, as_completed=as_completed,
-                       HISTORY_PATH=self.root / "history.jsonl", SERVICES=[], RESUME_DELAY=1, RESUME_LEAD=8,
+                       HISTORY_PATH=self.root / "history.jsonl", SERVICES=[],
                        provider_meta=SimpleNamespace(BY_KEY={}),
                        wkey=lambda v: v, on_main=lambda fn, *args: fn(*args), RateLimited=RateLimited,
-                       hm=lambda t: time.strftime("%H:%M", time.localtime(t)))
-        names = {"History", "Core", "WebWidget", "Api", "authorized_console_resume", "next_poll"}
+                       hm=lambda t: time.strftime("%H:%M", time.localtime(t)),
+                       service_on=lambda cfg, k: cfg.get(f"{k}_enabled", k == "gpt") if k in ("gpt", "gemini") else True, OPTIONAL=("gpt", "gemini"))
+        names = {"History", "Core", "WebWidget", "Api", "next_poll"}
         exec(compile(ast.Module(body=[n for n in source.body if getattr(n, "name", "") in names],
                                 type_ignores=[]), "widget.py", "exec"), self.ns)
 
@@ -57,14 +58,14 @@ class HardeningTests(unittest.TestCase):
         self.assertNotIn("has5", again.last["gpt"])
 
     def test_bad_config_defaults_and_control_characters(self):
-        defaults = dict(poll_sec=60, auto_resume=False, resume_text="continue", theme="auto", prices={})
+        defaults = dict(poll_sec=60, reset_alert=True, theme="auto", prices={})
         for bad in (None, [], "bad"):
             self.assertEqual(config_values(defaults, bad), defaults)
-        cfg = config_values(defaults, dict(poll_sec=-1, auto_resume="yes", resume_text="x\r\ncommand",
+        cfg = config_values(defaults, dict(poll_sec=-1, reset_alert="yes", theme="x\r\ncommand",
                                           prices={"bad": [float('nan')] * 5}, accounts=[{}, None]))
         self.assertEqual(cfg["poll_sec"], 60)
-        self.assertFalse(cfg["auto_resume"])
-        self.assertEqual(cfg["resume_text"], "continue")
+        self.assertTrue(cfg["reset_alert"])
+        self.assertEqual(cfg["theme"], "auto")
         self.assertEqual(cfg["accounts"], [])
         self.assertEqual(cfg["prices"], {})
 
@@ -80,6 +81,18 @@ class HardeningTests(unittest.TestCase):
         self.assertFalse(cfg["compact"])
         self.assertFalse(config_values(defaults, {"gemini_enabled": "true"})["gemini_enabled"])
 
+    def test_removed_feature_keys_in_old_config_are_dropped(self):
+        source = ast.parse((ROOT / "widget.py").read_text(encoding="utf-8"))
+        defaults = next(ast.literal_eval(n.value) for n in source.body if isinstance(n, ast.Assign)
+                        and any(isinstance(t, ast.Name) and t.id == "DEFAULTS" for t in n.targets))
+        old = dict(cycle_start=True, cycle_times=["08:00"], boot_start=True, auto_resume=True, resume_text="go",
+                   panel_resume=True, remote_view=True, remote_token="abcdefghjkmn", compact=False)
+        cfg = config_values(defaults, old)  # 없앤 기능의 값이 남은 예전 설정도 읽힌다
+        self.assertFalse(cfg["compact"])
+        for key in ("cycle_start", "cycle_times", "boot_start", "auto_resume", "resume_text", "panel_resume",
+                    "remote_view", "remote_token"):
+            self.assertNotIn(key, cfg)
+
     def test_service_card_names_are_limited_to_known_keys_and_plain_text(self):
         cfg = config_values(dict(names={}), {"names": {"claude": "메인", "gpt": "", "gemini": "줄\n바꿈", "account_x": "x",
                                                     "other": "x", 3: "x"}})
@@ -87,12 +100,50 @@ class HardeningTests(unittest.TestCase):
         self.assertEqual(config_values(dict(names={}), {"names": ["claude"]})["names"], {})
         self.assertEqual(config_values(dict(names={}), {"names": {"gpt": "x" * 41}})["names"], {})
 
+    def test_codex_is_optional_like_gemini(self):
+        ns = {}
+        src = ast.parse((ROOT / "widget.py").read_text(encoding="utf-8"))
+        exec(compile(ast.Module(body=[n for n in src.body if getattr(n, "name", "") == "service_on"
+                                      or isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "OPTIONAL"], type_ignores=[]), "w", "exec"), ns)
+        on = ns["service_on"]
+        self.assertFalse(on({}, "gpt"))  # 새로 설치하면 Codex·Gemini 는 꺼져 있다
+        self.assertFalse(on({}, "gemini"))
+        self.assertTrue(on({}, "claude"))
+        self.assertTrue(on({"gpt_enabled": True}, "gpt"))
+        self.assertTrue(on({}, "account_x"))
+
+    def test_old_config_keeps_codex_and_bad_files_do_not_crash(self):
+        src = ast.parse((ROOT / "widget.py").read_text(encoding="utf-8"))
+        path = self.root / "config.json"
+        ns = {"json": json, "CONFIG_PATH": path, "config_values": lambda d, raw: raw,
+              "DEFAULTS": {"poll_sec": 300}}
+        exec(compile(ast.Module(body=[n for n in src.body if getattr(n, "name", "") == "load_config"], type_ignores=[]), "w", "exec"), ns)
+        for raw, on in (({"compact_hidden": []}, True), ({"compact_hidden": ["gpt"]}, False), ({"compact_hidden": 5}, True)):
+            path.write_text(json.dumps(raw), encoding="utf-8")
+            self.assertIs(ns["load_config"]()["gpt_enabled"], on, raw)
+        path.write_text(json.dumps({"gpt_enabled": False, "compact_hidden": []}), encoding="utf-8")
+        self.assertFalse(ns["load_config"]()["gpt_enabled"])
+        path.write_text("[1, 2]", encoding="utf-8")
+        self.assertEqual(ns["load_config"](), {})  # 손상된 설정은 기본값
+
     def test_card_order_keeps_only_known_keys_once(self):
         defaults = dict(order=[])
         self.assertEqual(config_values(defaults, {"order": "gpt"})["order"], [])
         cfg = config_values(defaults, {"order": ["gpt", "account_a1", "gpt", "../x", 7, "account_", "claude", "gemini"]})
         self.assertEqual(cfg["order"], ["gpt", "account_a1", "claude", "gemini"])
         self.assertEqual(len(config_values(defaults, {"order": [f"account_{i}" for i in range(99)]})["order"]), 23)
+
+    def test_week_series_keeps_this_week_and_thins_out(self):
+        src = ast.parse((ROOT / "widget.py").read_text(encoding="utf-8"))
+        ns = {}
+        exec(compile(ast.Module(body=[n for n in src.body if getattr(n, "name", "") in ("wkey", "week_series")], type_ignores=[]), "w", "exec"), ns)
+        rw = 1_000_000_020
+        rows = [{"t": i, "uw": i / 10, "rw": rw + 7} for i in range(1000)] + [{"t": 5, "uw": 99, "rw": rw - 86400 * 7}, {"t": 6, "uw": None, "rw": rw}]
+        pts = ns["week_series"](rows, rw, limit=100)
+        self.assertLessEqual(len(pts), 101)
+        self.assertEqual(pts[-1], [999, 99.9])  # 마지막 값은 남긴다
+        self.assertNotIn([5, 99], pts)  # 지난주 기록은 뺀다
+        self.assertEqual(ns["week_series"](rows, None), [])
 
     def test_legacy_app_dir_moves_to_new_name(self):
         with mock.patch.dict("os.environ", {"APPDATA": str(self.root)}), mock.patch("hardening.sys.platform", "win32"):
@@ -163,7 +214,7 @@ class HardeningTests(unittest.TestCase):
 
     def test_web_server_denies_files_api_cross_site_and_rebinding(self):
         app = page_app(ROOT / "web", "main.html")
-        for path in ("/../widget.py", "/auth.json", "/.credentials.json", "/js_api/test", "/main.html", "/remote.html", "/state.json", "/fonts/../../auth.json"):
+        for path in ("/../widget.py", "/auth.json", "/.credentials.json", "/js_api/test", "/main.html", "/state.json", "/fonts/../../auth.json"):
             self.assertEqual(self.request(app, path)[0]["status"], "403 Forbidden")
         for env in (dict(HTTP_HOST="attacker.invalid:12345"), dict(HTTP_SEC_FETCH_SITE="cross-site"), dict(REQUEST_METHOD="POST")):
             self.assertEqual(self.request(app, **env)[0]["status"], "403 Forbidden")
@@ -210,80 +261,6 @@ class HardeningTests(unittest.TestCase):
         self.ns["Core"]._fetch_all(app)
         self.assertEqual(len(app.data), 3)
         self.assertFalse(app.err)
-
-    def test_resume_retries_failed_send_and_stops_after_success(self):
-        class StopLoop(Exception): pass
-        ticks = [1000]
-        def sleep(_):
-            ticks[0] += 60
-            if ticks[0] > 1300:
-                raise StopLoop()
-        sender = mock.Mock(side_effect=[False, True])
-        self.ns.update(time=SimpleNamespace(time=lambda: ticks[0], sleep=sleep),
-                       limited_claude_sessions=lambda: [(1, "sid", "cwd", "limit", 10)],
-                       resume_at=lambda *args: 100, type_into_console=sender)
-        app = SimpleNamespace(lock=threading.Lock(), cfg=dict(auto_resume=True, resume_text="continue"), data={}, tray_notify=mock.Mock())
-        with self.assertRaises(StopLoop):
-            self.ns["WebWidget"].resume_loop(app)
-        self.assertEqual(sender.call_count, 2)
-
-    def test_resume_starts_the_helper_just_before_the_reset_and_times_it_to_the_second(self):
-        class StopLoop(Exception): pass
-        now = [5000.0]
-        def sleep(_):
-            now[0] += .5
-            if now[0] > 5030:
-                raise StopLoop()
-        started = []
-        def sender(pid, text, not_before):
-            started.append((now[0], not_before))
-            return True
-        self.ns.update(time=SimpleNamespace(time=lambda: now[0], sleep=sleep),
-                       limited_claude_sessions=lambda: [(1, "sid", "cwd", "limit", 10)],
-                       resume_at=lambda *args: 5020.4, type_into_console=sender)
-        app = SimpleNamespace(lock=threading.Lock(), cfg=dict(auto_resume=True, resume_text="continue"), data={}, tray_notify=mock.Mock())
-        with self.assertRaises(StopLoop):
-            self.ns["WebWidget"].resume_loop(app)
-        self.assertEqual(len(started), 1)  # 보낸 뒤에는 다시 보내지 않는다
-        at, not_before = started[0]
-        self.assertTrue(5020.4 - 8 <= at <= 5020.4 - 7)  # 리셋 8초 전에 띄운다
-        self.assertEqual(not_before, 5021.4)             # 입력은 리셋 1초 뒤
-
-    def test_helper_waits_for_the_reset_but_never_skips_the_fresh_check(self):
-        now, slept, send = [1000.0], [], mock.Mock(return_value=True)
-        def sleep(sec):
-            slept.append(sec)
-            now[0] += sec
-        session = (1, "sid", "cwd", "limit", 10)
-        usage = dict(u5=100, uw=10)
-        self.ns.update(time=SimpleNamespace(time=lambda: now[0], sleep=sleep),
-                       load_config=lambda: dict(auto_resume=True, resume_text="continue"),
-                       limited_claude_sessions=lambda: [session], provider_call=lambda op, key: dict(usage),
-                       resume_at=lambda *args: 1005, console_type=send)
-        self.assertFalse(self.ns["authorized_console_resume"](1, "continue", 1006))  # 아직 100%
-        self.assertEqual(slept, [6])
-        send.assert_not_called()
-        usage["u5"] = 0
-        self.assertTrue(self.ns["authorized_console_resume"](1, "continue", now[0] + 9999))  # 먼 시각을 줘도 13초만 기다린다
-        self.assertEqual(slept[-1], 13)
-        send.assert_called_once_with(1, "continue")
-        # 기다리는 사이에 옵션을 끄면 보내지 않는다
-        configs = iter([dict(auto_resume=True, resume_text="continue"), dict(auto_resume=False, resume_text="continue")])
-        self.ns["load_config"] = lambda: next(configs)
-        self.assertFalse(self.ns["authorized_console_resume"](1, "continue", now[0] + 5))
-        send.assert_called_once()
-        self.ns["load_config"] = lambda: dict(auto_resume=True, resume_text="continue")
-        now[0] = 1000.0  # 리셋 전: 기다리라는 시각이 없으면 보내지 않는다
-        self.assertFalse(self.ns["authorized_console_resume"](1, "continue"))
-        send.assert_called_once()
-
-    def test_helper_rejects_disabled_and_arbitrary_input(self):
-        send = mock.Mock()
-        self.ns.update(load_config=lambda: dict(auto_resume=False, resume_text="continue"), console_type=send)
-        self.assertFalse(self.ns["authorized_console_resume"](1, "continue"))
-        self.ns["load_config"] = lambda: dict(auto_resume=True, resume_text="continue")
-        self.assertFalse(self.ns["authorized_console_resume"](1, "dangerous command"))
-        send.assert_not_called()
 
     def test_reset_alert_survives_a_failed_poll_at_reset_time(self):
         app = SimpleNamespace(lock=threading.Lock(), alerted=set(), cfg=dict(reset_alert_min=80, poll_sec=60, accounts=[]),
@@ -450,10 +427,10 @@ class HardeningTests(unittest.TestCase):
         names = {fn.__name__ for fn in win.expose.call_args.args}
         self.assertEqual(names, {
             "state", "refresh", "choose_account_file", "add_account", "login_options", "start_login", "cancel_login",
-            "remove_account", "rename_account", "move_account", "switch_account", "set_gemini_enabled", "fit", "set_compact",
+            "remove_account", "rename_account", "move_account", "switch_account", "set_gemini_enabled", "set_gpt_enabled", "fit", "set_compact",
             "set_compact_hidden", "toggle_topmost", "toggle_startup", "theme", "set_theme", "open_insights",
-            "toggle_shared_split", "set_share_plan", "calibrate_share", "reset_share_calibration", "toggle_remote_view",
-            "toggle_cycle_start", "set_cycle_times", "toggle_boot_start", "set_credit", "set_credit_key", "welcome", "finish_welcome", "open_update", "quit"})
+            "toggle_shared_split", "set_share_plan", "calibrate_share", "reset_share_calibration",
+            "set_credit", "set_credit_key", "set_hf_enabled", "set_option", "focus_terminal", "welcome", "finish_welcome", "open_update", "quit"})
         self.assertIn("error", api.add_account("gpt", "bad", str(ROOT / "widget.py")))
 
     def test_share_settings_are_validated(self):

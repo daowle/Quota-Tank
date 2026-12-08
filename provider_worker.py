@@ -6,6 +6,7 @@
     응답  {"id": 정수, "ok": 값} 또는 {"id": 정수, "error": 문구, "retry_after"?: 429 일 때 대기 초(모르면 0)}
 응답에는 사용량 숫자·이메일·유효 여부·로그인 파일 경로만 담긴다. 토큰을 돌려주거나 임의 파일 내용을 읽어 주는 요청은 없다.
 API 크레딧(credit·credit_key): 관리자 키는 저장·지우기만 받고 돌려주지 않는다. 답은 쓴 금액과 저장돼 있는지뿐이다.
+Higgsfield 크레딧(hf, provider "higgsfield"): 사용자가 설치한 Higgsfield CLI 를 실행하고 크레딧 숫자·플랜·지급 시각만 돌려준다.
 작업 계정 바꾸기(switch)는 기본 로그인 자리와 설정에 연결된 추가 계정 폴더 사이에서만 로그인을 맞바꾼다(SECURITY.md).
 파이프는 위젯이 만든 익명 파이프라 다른 프로그램이 이 브로커에 접속할 수 없고, 위젯이 끝나면(입력이 닫히면) 같이 끝난다.
 
@@ -23,11 +24,11 @@ from pathlib import Path
 
 import providers
 from hardening import app_dir, config_values
-from providers import anthropic_api
+from providers import anthropic_api, higgsfield
 from providers.common import SWITCH_LOCK, RateLimited, parked_folder, read_json, switch_account
 
-OPS = ("fetch", "inspect", "profiles", "default_email", "active", "switch", "credit", "credit_key")
-KEYS = ("claude", "gpt", "gemini")
+OPS = ("fetch", "inspect", "profiles", "default_email", "active", "switch", "credit", "credit_key", "hf")
+KEYS = ("claude", "gpt", "gemini", "higgsfield")  # higgsfield 는 hf(크레딧) 질문만 받는다
 MAX_REQUEST = 8192
 MAX_REPLY = 65536
 MAX_INFLIGHT = 16          # 동시에 처리 중인 요청
@@ -60,6 +61,10 @@ def handle(request):
         raise ValueError("지원하지 않는 조회 요청")
     if op in ("credit", "credit_key"):
         return credit(op, key, request)
+    if op == "hf" or key == "higgsfield":
+        if op != "hf" or key != "higgsfield" or request.get("path") is not None or "value" in request:
+            raise ValueError("지원하지 않는 조회 요청")
+        return higgsfield.fetch()
     if "value" in request:
         raise ValueError("잘못된 조회 요청")
     provider = providers.BY_KEY[key]

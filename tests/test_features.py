@@ -26,7 +26,7 @@ class FeaturesTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.dir = Path(self.temp.name)
         source = ast.parse((Path(__file__).resolve().parents[1] / "widget.py").read_text(encoding="utf-8"))
-        names = {"PRICES", "COST_DAYS", "price_of", "_scan_claude_file", "_scan_codex_file", "cost_summary",
+        names = {"PRICES", "COST_DAYS", "price_of", "_scan_claude_file",
                  "claude_extra_limits", "codex_extra_limits", "codex_windows", "codex_window_name", "codex_main_limits",
                  "fetch_gpt_from_sessions", "scan_costs", "is_5h", "scan_recent_claude", "claude_rows", "SHARE_RECENT_HOURS", "sunk_below"}
         keep = [n for n in source.body if getattr(n, "name", "") in names
@@ -77,10 +77,6 @@ class FeaturesTest(unittest.TestCase):
         (row,) = rows.values()
         self.assertEqual(row[1:7], ["claude-opus-5-5", 10, 1_000_000, 0, 200, 100])
         self.assertAlmostEqual(row[7], datetime.fromisoformat(now).timestamp(), delta=1)  # 공유 사용량 나누기용 요청 시각
-        # 다른 파일(이어 하기 세션)에 같은 응답이 있어도 합계는 한 번
-        cache = {"claude": {"a": {"rows": rows}, "b": {"rows": dict(rows)}}, "gpt": {}}
-        s = self.ns["cost_summary"](cache)
-        self.assertAlmostEqual(s["svc"]["claude"]["total"], (10 * 4 + 1_000_000 * 20 + 200 * 5 + 100 * 8) / 1e6)
 
     def test_recent_scan_reads_only_fresh_changed_files(self):
         root = self.dir / "projects" / "p"
@@ -110,28 +106,6 @@ class FeaturesTest(unittest.TestCase):
         self.assertEqual(set(self.ns["claude_rows"](cache)), {"m1:r1", "m2:r2"})
         self.assertEqual(self.ns["claude_rows"]({}), {})
 
-    def test_codex_scan_uses_cumulative_deltas(self):
-        now = datetime.now().isoformat()
-
-        def tc(i, c, o):
-            return {"timestamp": now, "type": "event_msg", "payload": {"type": "token_count", "info": {
-                "total_token_usage": {"input_tokens": i, "cached_input_tokens": c, "output_tokens": o},
-                "last_token_usage": {"input_tokens": i, "cached_input_tokens": c, "output_tokens": o}}}}
-        lines = [{"type": "turn_context", "payload": {"model": "gpt-6-sol"}},
-                 tc(100, 40, 10), tc(100, 40, 10), tc(300, 140, 30)]  # 같은 이벤트 반복은 0 으로
-        rows = self.ns["_scan_codex_file"](self.write("b.jsonl", lines))
-        self.assertEqual([r[1:] for r in rows], [["gpt-6-sol", 300, 140, 0, 30, False]])
-        s = self.ns["cost_summary"]({"claude": {}, "gpt": {"b": {"rows": rows}}})
-        self.assertAlmostEqual(s["svc"]["gpt"]["total"], (160 * 2 + 140 * 0.2 + 30 * 10) / 1e6)
-        self.assertEqual(s["svc"]["gpt"]["tokens"], 330)
-
-    def test_unpriced_models_count_tokens_only(self):
-        day = datetime.now().strftime("%Y-%m-%d")
-        s = self.ns["cost_summary"]({"claude": {}, "gpt": {"x": {"rows": [[day, "codex-auto-review", 50, 0, 0, 5]]}}})
-        g = s["svc"]["gpt"]
-        self.assertEqual((g["total"], g["tokens"], g["unpriced"]), (0, 55, 55))
-        self.assertFalse(g["models"][0]["known"])
-
     def test_extra_limits(self):
         c = self.ns["claude_extra_limits"]({"limits": [
             {"kind": "session", "group": "session", "percent": 4},
@@ -144,42 +118,17 @@ class FeaturesTest(unittest.TestCase):
         self.assertEqual(g, [{"name": "Astra 5시간", "u": 12.0, "r": 1}])
         self.assertEqual(self.ns["codex_extra_limits"]({"additional_rate_limits": None}), [])
 
-    def test_official_codex_prices_and_unknown_variant(self):
+    def test_official_prices_and_unknown_variant(self):
         price = self.ns["price_of"]
-        self.assertEqual(price("gpt-6.1-sol"), (2, 10, 0.1, 2.5, 2.5))
-        self.assertEqual(price("gpt-5.6-sol"), (4, 20, 0.4, 5, 5))
-        self.assertEqual(price("gpt-5.6"), price("gpt-5.6-sol"))
-        self.assertEqual(price("gpt-6-luna")[3], 0.125)
-        self.assertEqual(price("gpt-5.3-codex")[1], 14)
         self.assertEqual(price("claude-opus-4-1")[0], 15)
         self.assertEqual(price("claude-opus-4-5")[0], 5)
-        self.assertIsNone(price("gpt-6-sol-unknown"))
-        self.assertEqual(price("gpt-6.1-sol-2026-10-01"), price("gpt-6.1-sol"))
+        self.assertIsNone(price("claude-opus-5-5-unknown"))
+        self.assertEqual(price("claude-opus-5-5-2026-10-01"), price("claude-opus-5-5"))
 
     def test_invalid_overrides_do_not_break_costs(self):
         price = self.ns["price_of"]
         for invalid in ([1, 2], [-1, 2, 3, 4, 5], [float("nan")] * 5, "bad"):
-            self.assertEqual(price("gpt-6-sol", {"gpt-6-sol": invalid}), (2, 10, 0.2, 2.5, 2.5))
-
-    def test_cached_inputs_writes_and_reasoning_not_double_counted(self):
-        day = datetime.now().strftime("%Y-%m-%d")
-        row = [day, "gpt-6.1-sol", 1_000_000, 600_000, 100_000, 100_000, False]
-        result = self.ns["cost_summary"]({"gpt": {"x": {"rows": [row]}}})["svc"]["gpt"]
-        self.assertAlmostEqual(result["total"], 0.6 + 0.06 + 0.25 + 1)
-        self.assertEqual(result["tokens"], 1_100_000)
-
-    def test_codex_long_context_is_per_request_not_session_total(self):
-        now = datetime.now().isoformat()
-        def event(total, last):
-            return {"timestamp": now, "payload": {"type": "token_count", "info": {
-                "total_token_usage": {"input_tokens": total, "output_tokens": total // 10},
-                "last_token_usage": {"input_tokens": last}}}}
-        rows = self.ns["_scan_codex_file"](self.write("long.jsonl", [
-            {"type": "turn_context", "payload": {"model": "gpt-6.1-sol"}},
-            event(200_000, 200_000), event(400_000, 200_000), event(700_000, 300_000)]))
-        self.assertEqual([r[6] for r in rows], [False, True])
-        result = self.ns["cost_summary"]({"gpt": {"x": {"rows": rows}}})["svc"]["gpt"]
-        self.assertAlmostEqual(result["total"], (400_000 * 2 + 40_000 * 10 + 300_000 * 4 + 30_000 * 15) / 1e6)
+            self.assertEqual(price("claude-opus-5-5", {"claude-opus-5-5": invalid}), (4, 20, 0.2, 5, 8))
 
     def test_main_quota_maps_duration_not_primary_slot(self):
         parse = self.ns["codex_main_limits"]
@@ -218,17 +167,19 @@ class FeaturesTest(unittest.TestCase):
         self.assertEqual(result["extra"][0]["name"], "gpt-6-astra 5시간")
 
     def test_cost_cache_migrates_without_changing_source_logs(self):
-        root = self.dir / ".codex" / "sessions"
+        root = self.dir / ".claude" / "projects" / "p"
         root.mkdir(parents=True)
-        p = self.write("tokens.jsonl", [{"type": "turn_context", "payload": {"model": "gpt-6.1-sol"}}])
+        p = self.write("s.jsonl", [{"type": "user", "message": {"content": "hi"}}])
         p = p.rename(root / p.name)
         original = p.read_bytes()
         cache_path = self.ns["COST_CACHE_PATH"]
-        cache_path.write_text(json.dumps({"gpt": {str(p): {"m": p.stat().st_mtime, "s": p.stat().st_size,
-                                                           "rows": [["bad old cache"]]}}}), encoding="utf-8")
+        cache_path.write_text(json.dumps({"claude": {str(p): {"m": p.stat().st_mtime, "s": p.stat().st_size,
+                                                              "rows": [["bad old cache"]]}},
+                                          "gpt": {"x": {"m": 0, "s": 0, "rows": []}}}), encoding="utf-8")
         result = self.ns["scan_costs"]()
         self.assertEqual(result["version"], 3)
-        self.assertEqual(result["gpt"][str(p)]["rows"], [])
+        self.assertEqual(result["claude"][str(p)]["rows"], {})
+        self.assertNotIn("gpt", result)  # 예전 Codex 집계는 버린다
         self.assertEqual(p.read_bytes(), original)
 
     def test_history_import_recognizes_five_hours_in_secondary_only(self):

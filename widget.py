@@ -17,6 +17,8 @@ if __name__ == "__main__" and sys.argv[1:2] == ["--provider-worker"]:
     main()
 
 import calendar
+import codecs
+import unicodedata
 import ctypes
 import json
 import os
@@ -34,7 +36,6 @@ import uuid
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from concurrent.futures import TimeoutError as FutureTimeout
 from hardening import app_dir, app_dirs, migrate_app_dir, atomic_json, config_values, valid_history, page_app, finite, protect_window, usage_values, serve_local
-from hardening import cycle_times, REMOTE_PORT, REMOTE_TOKEN, new_remote_token, remote_app, remote_values, serve_remote, tailnet_ip
 from collections import defaultdict
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -86,8 +87,8 @@ def other_instance_running():
 
 
 # 예전 이름 설정 폴더는 사용자가 위젯을 켤 때, 옛·새 위젯이 모두 꺼져 있을 때만 옮긴다.
-# 테스트의 import·보조 프로세스(--type-into)는 폴더를 건드리지 않는다. 브로커는 위에서 이미 갈라져 나갔다.
-if __name__ == "__main__" and sys.argv[1:2] != ["--type-into"] and not other_instance_running():
+# 테스트의 import 는 폴더를 건드리지 않는다. 브로커는 위에서 이미 갈라져 나갔다.
+if __name__ == "__main__" and not other_instance_running():
     migrate_app_dir(HOME)
 APP_DIR = app_dir(HOME)
 APP_DIR.mkdir(parents=True, exist_ok=True)
@@ -111,18 +112,19 @@ HISTORY_PATH = APP_DIR / "history.jsonl"
 FIVE_H = 5 * 3600
 WEEK = 7 * 86400
 DEFAULTS = {"x": None, "y": 80, "topmost": True, "alpha": 0.94, "poll_sec": 300,
-            "day_reset_hour": 6, "compact": True, "gemini_enabled": False,
+            "day_reset_hour": 6, "compact": True, "gemini_enabled": False, "gpt_enabled": False,
             "reset_alert": True, "reset_alert_min": 80, "theme": "auto",
-            "auto_resume": False, "resume_text": "continue", "panel_resume": False,
             "menubar_text": True, "compact_hidden": [], "order": [], "names": {}, "status_check": True, "prices": {},
-            "shared_split": False, "share_plan": "auto", "remote_view": False, "remote_token": "",
-            "cycle_start": False, "cycle_times": [], "boot_start": False,
-            "credit_day": 0, "credit_amount": 100, "onboarded": False, "update_check": True}  # onboarded: 처음 실행 안내를 마쳤는지. API 크레딧: 결제일(1~31, 0 = 끔), 한 달 크레딧(Max 100 · Ultra 200달러)
-VERSION = "0.2.0"  # 릴리스 태그(v0.2.0)와 같아야 한다(release.yml 이 확인한다)
+            "shared_split": False, "share_plan": "auto",
+            "credit_day": 0, "credit_amount": 100, "onboarded": False, "update_check": True, "term_alert": True, "term_sound": True,
+            "hf_enabled": False}  # hf_enabled: Higgsfield 크레딧 카드(CLI 를 실행하므로 사용자가 켤 때만). onboarded: 처음 실행 안내를 마쳤는지. API 크레딧: 결제일(1~31, 0 = 끔), 한 달 크레딧(Max 100 · Ultra 200달러)
+VERSION = "0.3.0"  # 릴리스 태그(v0.3.0)와 같아야 한다(release.yml 이 확인한다)
 UPDATE_URL = "https://api.github.com/repos/daowle/Quota-Tank/releases/latest"  # 공개된 최신 릴리스(초안·시험판 제외)
 RELEASES_URL = "https://github.com/daowle/Quota-Tank/releases/latest"  # 받는 곳. 서버가 준 주소는 쓰지 않는다
 UPDATE_POLL = 86400  # 새 버전 확인은 하루 한 번
 CREDIT_POLL = 1800  # API 크레딧 쓴 금액 조회 간격(초). 비용 보고서는 몇 분 늦게 쌓이고 크레딧은 천천히 줄어든다
+HF_POLL = 1800  # Higgsfield 크레딧 조회 간격(초). 조회마다 CLI 를 몇 번 실행하고, 크레딧은 생성할 때만 줄어든다
+HF_MIN = 300  # 새로고침·리셋 등으로 앞당겨 조회해도 이보다 자주 CLI 를 실행하지 않는다
 
 # ── colors ──────────────────────────────────────────────────────────────
 BG, CARD, FG, SUB, TRACK = "#15171c", "#1d2027", "#e8eaed", "#8b919c", "#2c303a"
@@ -136,8 +138,13 @@ def load_config():
         raw = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
     except Exception:
         raw = {}
+    if not isinstance(raw, dict):  # 손상된 설정(목록·숫자 등)은 기본값으로
+        raw = {}
     if raw and "onboarded" not in raw:  # 이 값이 생기기 전부터 쓰던 사용자에게는 처음 실행 안내를 띄우지 않는다
         raw = {**raw, "onboarded": True}
+    if raw and "gpt_enabled" not in raw:  # Codex 가 늘 켜져 있던 때의 설정: 간단히 보기에서 숨겨 두지 않았으면 켜 둔다(업데이트로 카드가 사라지지 않게)
+        hidden = raw.get("compact_hidden")
+        raw = {**raw, "gpt_enabled": "gpt" not in (hidden if isinstance(hidden, list) else [])}
     if raw.get("poll_sec") == 60:  # 예전 기본값(1분)이 그대로 저장된 설정은 새 기본값(5분)으로 올린다. 1분은 서버가 429 로 막았다
         raw = {**raw, "poll_sec": DEFAULTS["poll_sec"]}
     return config_values(DEFAULTS, raw)
@@ -162,7 +169,6 @@ if not MAC:
 
 # ── 서비스: 이름·장애 주소·계정 추가 방법(providers.meta)만 이 프로세스에서 쓴다 ──
 # 로그인 토큰을 읽는 providers.<서비스> 모듈은 자격 증명 브로커(provider_worker.py) 프로세스에서만 불러온다.
-import qr
 import share
 from providers import codex_log
 from providers import meta as provider_meta
@@ -174,7 +180,7 @@ STATUS_URLS = {p.KEY: p.STATUS_URL for p in provider_meta.ALL if p.STATUS_URL}
 class ProviderBroker:
     """자격 증명 브로커와의 연결. 브로커는 처음 요청할 때 띄워 두고 계속 쓴다(위젯이 끝나면 같이 끝난다).
     정해진 요청만 보내고 사용량 숫자·이메일·유효 여부만 받는다. 브로커가 죽으면 다음 요청 때 다시 띄운다."""
-    OPS = ("fetch", "inspect", "profiles", "default_email", "active", "switch", "credit", "credit_key")
+    OPS = ("fetch", "inspect", "profiles", "default_email", "active", "switch", "credit", "credit_key", "hf")
     MAX_REPLY = 65536
     TIMEOUT = 25
 
@@ -239,8 +245,10 @@ class ProviderBroker:
 
     def call(self, op, key, path=None, value=None):
         """value 는 API 크레딧 질문에만 쓴다(credit: 결제 주기 시작 epoch, credit_key: 관리자 키 | "" 지우기 | None 저장 여부)."""
-        timeout = 120 if op == "switch" else self.TIMEOUT  # 전환은 Claude Code 잠금을 기다릴 수 있다
-        if op not in self.OPS or key not in provider_meta.BY_KEY or not (path is None or isinstance(path, str)):
+        # 전환은 Claude Code 잠금을 기다릴 수 있다. Higgsfield 는 CLI 를 여러 번(잔액 + 내역 몇 쪽) 실행한다
+        timeout = 120 if op == "switch" else 90 if op == "hf" else self.TIMEOUT
+        if op not in self.OPS or not (key in provider_meta.BY_KEY and op != "hf" or key == "higgsfield" and op == "hf") \
+                or not (path is None or isinstance(path, str)):
             raise ValueError("지원하지 않는 계정 요청")
         if value is not None and op not in ("credit", "credit_key"):
             raise ValueError("지원하지 않는 계정 요청")
@@ -284,15 +292,63 @@ def parse_version(tag):
 
 
 def newer_version(reply, current=VERSION):
-    """GitHub 최신 릴리스 응답에서 지금보다 새 버전이면 "1.2.3", 아니면 None. 응답의 다른 값(주소·본문)은 쓰지 않는다."""
+    """GitHub 최신 릴리스 응답에서 지금보다 새 버전이면 "1.2.3", 아니면 None. 주소 값은 쓰지 않는다(받는 곳은 RELEASES_URL 고정)."""
     latest = parse_version(reply.get("tag_name")) if isinstance(reply, dict) else None
     mine = parse_version(current)
     return ".".join(map(str, latest)) if latest and mine and latest > mine else None
 
 
+def release_notes(reply, max_lines=30, max_chars=1500):
+    """릴리스 본문(작성자가 쓴 마크다운)을 화면에 글자로만 보일 짧은 변경 내역으로. 제어 문자·링크 주소·강조 기호를 걷어 낸다.
+    화면은 textContent 로만 넣는다(HTML 로 해석하지 않는다)."""
+    body = reply.get("body") if isinstance(reply, dict) else None
+    if not isinstance(body, str):
+        return ""
+    lines = []
+    for raw in body[:20000].replace("\r", "").split("\n"):
+        # 제어 문자와 보이지 않는 서식 문자(방향 바꾸기·폭 없는 문자, 유니코드 Cf)를 뺀다: 글 순서를 뒤집어 보이게 하지 못하게
+        line = "".join(c for c in raw[:2000] if c == "\t" or ord(c) >= 32 and not 0x7f <= ord(c) < 0xa0
+                       and unicodedata.category(c) != "Cf").strip()
+        line = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", line)        # [글](주소) → 글
+        line = re.sub(r"https?://\S+", "", line).strip()             # 맨 주소는 지운다(누를 수 없는 글자라 쓸모없다)
+        line = re.sub(r"^#{1,6}\s*", "", line)                        # 제목 기호
+        line = re.sub(r"^[-*+]\s+", "• ", line)                       # 목록
+        line = line.replace("**", "").replace("__", "").replace("`", "")
+        if line or lines and lines[-1]:
+            lines.append(line)
+    text = "\n".join(lines[:max_lines]).strip()
+    return text[:max_chars].rstrip() + ("…" if len(text) > max_chars or len(lines) > max_lines else "")
+
+
 def fetch_update():
-    """새 버전 확인: 버전 번호만 받는다. 사용자 정보는 보내지 않는다."""
-    return newer_version(http_json(UPDATE_URL, {"User-Agent": f"QuotaTank/{VERSION}", "Accept": "application/vnd.github+json"}))
+    """새 버전 확인: (버전, 변경 내역) 또는 None. 사용자 정보는 보내지 않는다."""
+    reply = http_json(UPDATE_URL, {"User-Agent": f"QuotaTank/{VERSION}", "Accept": "application/vnd.github+json"})
+    found = newer_version(reply)
+    return (found, release_notes(reply)) if found else None
+
+
+def update_command(root=None, frozen=None):
+    """소스(git 으로 받은 폴더)로 실행 중이면 그 폴더를 새 버전으로 맞추는 명령. 실행파일이거나 git 폴더가 아니면 None
+    (그때는 릴리스 페이지에서 다시 받는다)."""
+    root = APP_ROOT if root is None else root
+    frozen = FROZEN if frozen is None else frozen
+    # 셸이 큰따옴표 안에서도 바꾸는 글자($ ` % ! 등)가 든 경로는 붙여 넣었을 때 다른 일을 할 수 있어 쓰지 않는다
+    if frozen or not (Path(root) / ".git").exists() or not re.fullmatch(r"[\w .:/\\()\[\]{}+,=@~#'-]+", str(root)):
+        return None
+    return f'git -C "{root}" pull --ff-only'
+
+
+def copy_text(text):
+    """클립보드에 글자를 넣는다(트레이 메뉴에서 쓴다 — 화면에서는 navigator.clipboard 를 쓴다). 성공하면 True."""
+    try:
+        if MAC:
+            out = subprocess.run(["/usr/bin/pbcopy"], input=text.encode("utf-8"), timeout=5)
+        else:  # clip.exe 는 BOM 이 붙은 UTF-16 을 유니코드로 받는다
+            out = subprocess.run(["clip"], input=codecs.BOM_UTF16_LE + text.encode("utf-16-le"), timeout=5,
+                                 creationflags=subprocess.CREATE_NO_WINDOW)
+        return out.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def fetch_status():
@@ -353,9 +409,17 @@ def login_supported(p):
     return True, ""
 
 
+OPTIONAL = ("gpt", "gemini")  # 사용자가 켠 뒤에만 조회·표시하는 기본 서비스(Codex·Gemini). Claude 는 늘 켜져 있다
+
+
+def service_on(cfg, key):
+    """기본 서비스 카드가 켜져 있는지. 추가 계정은 늘 켜져 있다."""
+    return cfg.get(f"{key}_enabled", False) if key in OPTIONAL else True
+
+
 def card_order(cfg):
-    """카드 순서: 저장한 순서(order)를 따르고, 거기 없는 서비스·계정은 뒤에 붙인다. 꺼 둔 Gemini 는 뺀다."""
-    keys = [p.KEY for p in provider_meta.ALL if p.KEY != "gemini" or cfg.get("gemini_enabled", False)]
+    """카드 순서: 저장한 순서(order)를 따르고, 거기 없는 서비스·계정은 뒤에 붙인다. 꺼 둔 Codex·Gemini 는 뺀다."""
+    keys = [p.KEY for p in provider_meta.ALL if service_on(cfg, p.KEY)]
     keys += [a["id"] for a in cfg.get("accounts", [])]
     return list(dict.fromkeys([k for k in cfg.get("order", []) if k in keys] + keys))
 
@@ -501,6 +565,16 @@ def wkey(ts):
     return None if ts is None else int(round(ts / 60) * 60)
 
 
+def week_series(rows, rw, limit=240):
+    """이번 주(같은 주간 리셋 시각) 주간 사용률 기록 [[t, uw], ...]. 그래프용이라 많으면 고르게 솎는다."""
+    k = wkey(rw)
+    pts = [[r["t"], r["uw"]] for r in rows if k is not None and r.get("uw") is not None and wkey(r.get("rw")) == k]
+    if len(pts) > limit:
+        step = len(pts) / limit
+        pts = [pts[int(i * step)] for i in range(limit)] + [pts[-1]]
+    return pts
+
+
 def burn_rate(hist, svc, r5, now):
     """현재 5시간 창에서 최근 90분 소모 속도 (%/시간)."""
     k = wkey(r5)
@@ -632,6 +706,18 @@ def migrate_startup():
         LEGACY_STARTUP_FILE.unlink()
     except OSError:
         pass
+
+
+def play_term_sound():
+    """터미널 답변이 끝났을 때 짧은 시스템 알림음. 리셋 알림음(reset.wav)과 헷갈리지 않게 다른 소리를 쓴다."""
+    if MAC:
+        subprocess.Popen(["afplay", "/System/Library/Sounds/Glass.aiff"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return
+    import winsound
+    try:
+        winsound.PlaySound("Notification.Default", winsound.SND_ALIAS | winsound.SND_ASYNC)
+    except Exception:
+        winsound.MessageBeep(winsound.MB_ICONASTERISK)
 
 
 def play_reset_sound():
@@ -907,29 +993,22 @@ def claude_past():
         return []
 
 
-def insights_data(hist, data, now):
-    """인사이트 창용: Claude·Codex 기록을 합쳐 사이클 통계, 겹침, 넘기기 기회를 계산."""
+def insights_data(hist, now):
+    """인사이트(패턴) 창용: 서비스 기록을 합쳐 사이클 수·한도 도달·시작 시각 히트맵·겹침을 계산."""
     since = now - INSIGHT_DAYS * 86400
     rows = [r for r in hist.rows if r["t"] >= since]
     past = [w for w in claude_past() if w["start"] >= since]
     out = {"samples": len(rows), "days": INSIGHT_DAYS,
            "span_days": (now - min([r["t"] for r in rows] + [w["start"] for w in past] + [now])) / 86400,
-           "estimated": len(past), "svc": {}, "weekly": {}}
-    spans, hit_at = {}, {k: [] for k, _, _ in SERVICES}
+           "estimated": len(past), "svc": {}}
+    spans = {}
     for key, _, _ in SERVICES:
         wins = [w for w in windows(hist, key) if w[0] >= since]
-        seen = set()
-        for r in hist.svc_rows(key):
-            if r["u5"] >= 99 and r["r5"] not in seen and r["t"] >= since:
-                seen.add(r["r5"])
-                hit_at[key].append(r["t"])
         if key == "claude":
             # 위젯이 직접 잰 창과 겹치지 않는 추정 창만 더한다. 사용률은 한도 도달(100%)만 안다.
             for w in past:
                 if not any(abs(w["start"] - s) < FIVE_H for s, _ in wins):
                     wins.append((w["start"], 100 if w["hit"] else None))
-                    if w["hit"]:
-                        hit_at["claude"].append(w.get("hit_at", w["start"]))
             wins.sort()
         heat = [0] * 168
         by_day = defaultdict(list)
@@ -942,8 +1021,7 @@ def insights_data(hist, data, now):
             first = round(statistics.median(
                 datetime.fromtimestamp(min(v)).hour * 60 + datetime.fromtimestamp(min(v)).minute
                 for v in by_day.values()))
-        peaks = [round(p) for _, p in wins if p is not None]
-        out["svc"][key] = {"n": len(wins), "hits": sum(p >= 99 for p in peaks), "peaks": peaks,
+        out["svc"][key] = {"n": len(wins), "hits": sum(p is not None and round(p) >= 99 for _, p in wins),
                            "first": first, "heat": heat}
         spans[key] = [(s, s + FIVE_H) for s, _ in wins]
 
@@ -956,35 +1034,6 @@ def insights_data(hist, data, now):
             all_minutes[m] += 1
     overlap = sum(1 for count in all_minutes.values() if count >= 2)
     out["overlap_pct"] = overlap / len(union) * 100 if union else None
-
-    # 한도에 닿은 순간, 다른 서비스 중 하나라도 절반 넘게 여유가 있었나.
-    # 한도 도달 한 번을 한 번으로 센다. 다른 쪽 사용률 기록이 하나도 없으면 판단하지 않는다.
-    ok = judged = 0
-    for key, _, _ in SERVICES:
-        for t in hit_at.get(key, []):
-            rooms = []
-            for other, _, _ in SERVICES:
-                if other == key:
-                    continue
-                prev = [o for o in hist.svc_rows(other) if t - 5400 <= o["t"] <= t]
-                if prev:
-                    o = prev[-1]
-                    u5 = o["u5"] if o["r5"] and o["r5"] > t else 0
-                    uw = o["uw"] if o["rw"] and o["rw"] > t else 0
-                    rooms.append(min(100 - u5, 100 - uw))
-            if not rooms:
-                continue
-            judged += 1
-            if max(rooms) >= 50:
-                ok += 1
-    out["handoff_ok"], out["handoff_n"] = ok, judged
-
-    for key, _, _ in SERVICES:
-        d = data.get(key)
-        if d and d["rw"] and d["rw"] > now:
-            elapsed_days = max((WEEK - (d["rw"] - now)) / 86400, 0.1)
-            out["weekly"][key] = {"elapsed_days": elapsed_days, "proj": d["uw"] / elapsed_days * 7,
-                                  "budget": (100 - d["uw"]) / max((d["rw"] - now) / 86400, 0.1)}
     return out
 
 
@@ -993,11 +1042,8 @@ COST_CACHE_PATH = APP_DIR / "cost_cache.json"  # 파일별 집계. 바뀐 파일
 COST_DAYS = 30
 # $/1M 토큰: (입력, 출력, 캐시 읽기, 캐시 쓰기 5분, 캐시 쓰기 1시간). 이름 앞부분이 가장 길게 맞는 행을 쓴다.
 # Standard API, USD/1M tokens, verified 2026-10-03:
-# https://developers.openai.com/api/docs/pricing
-# https://developers.openai.com/api/docs/models/gpt-6-sol (previous Sol)
-# https://developers.openai.com/api/docs/models/gpt-5.6-{sol,terra,luna}
 # https://platform.claude.com/docs/en/about-claude/pricing
-# Codex 구독 크레딧 단가가 아닌 API 환산 단가. prices 설정으로 덮어쓸 수 있다.
+# 구독 요금이 아닌 API 환산 단가. prices 설정으로 덮어쓸 수 있다.
 PRICES = {
     "claude-fable-5-1": (10, 50, 0.25, 12.5, 20), "claude-mythos-5-1": (10, 50, 0.25, 12.5, 20),
     "claude-fable-5": (10, 50, 1.0, 12.5, 20), "claude-opus-5-5": (4, 20, 0.2, 5, 8),
@@ -1009,11 +1055,6 @@ PRICES = {
     "claude-sonnet-4-6": (3, 15, 0.3, 3.75, 6), "claude-sonnet-4-5": (3, 15, 0.3, 3.75, 6),
     "claude-sonnet-4": (3, 15, 0.3, 3.75, 6),
     "claude-haiku-4-5": (1, 5, 0.1, 1.25, 2),
-    "gpt-6-astra": (10, 50, 1.0, 12.5, 12.5), "gpt-6.1-sol": (2, 10, 0.1, 2.5, 2.5),
-    "gpt-6-sol": (2, 10, 0.2, 2.5, 2.5), "gpt-6-luna": (0.1, 0.5, 0.01, 0.125, 0.125),
-    "gpt-5.6-sol": (4, 20, 0.4, 5, 5), "gpt-5.6": (4, 20, 0.4, 5, 5),
-    "gpt-5.6-terra": (2, 12, 0.2, 2.5, 2.5), "gpt-5.6-luna": (0.2, 1.2, 0.02, 0.25, 0.25),
-    "gpt-5.3-codex": (1.75, 14, 0.175, 1.75, 1.75),
 }
 
 
@@ -1064,46 +1105,6 @@ def _scan_claude_file(p):
     return rows
 
 
-def _scan_codex_file(p):
-    """Codex 세션 로그 한 파일: [[날짜, 모델, 입력(캐시 포함), 캐시읽기, 캐시쓰기, 출력]].
-    token_count 이벤트의 누적값(total_token_usage) 차이를 그 이벤트 날짜에 더한다(같은 이벤트가 반복돼도 안전)."""
-    agg, model, prev = defaultdict(lambda: [0, 0, 0, 0]), "", None
-    keys = ("input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens")
-    with p.open(encoding="utf-8", errors="ignore") as f:
-        for line in f:
-            if '"turn_context"' in line:
-                try:
-                    model = json.loads(line)["payload"].get("model") or model
-                except Exception:
-                    pass
-                continue
-            if '"token_count"' not in line:
-                continue
-            try:
-                d = json.loads(line)
-                info = d["payload"]["info"]
-                tot = info["total_token_usage"]
-                t = iso_to_epoch(d["timestamp"])
-            except Exception:
-                continue
-            if not t or not isinstance(tot, dict):
-                continue
-            cur = [tot.get(k) or 0 for k in keys]
-            if prev is None or any(c < q for c, q in zip(cur, prev)):  # 첫 이벤트·누적 초기화
-                last = info.get("last_token_usage") or {}
-                delta = [last.get(k) or 0 for k in keys] if prev is not None else cur
-            else:
-                delta = [c - q for c, q in zip(cur, prev)]
-            prev = cur
-            if any(delta):
-                last = info.get("last_token_usage") or {}
-                long_context = (last.get("input_tokens") or 0) > 272_000
-                a = agg[(datetime.fromtimestamp(t).strftime("%Y-%m-%d"), model, long_context)]
-                for i in range(4):
-                    a[i] += delta[i]
-    return [[day, mdl, *v, long_context] for (day, mdl, long_context), v in agg.items()]
-
-
 def scan_costs(days=COST_DAYS):
     """바뀐 기록 파일만 다시 읽어 cost_cache.json 을 갱신한다. 처음엔 몇십 초 걸릴 수 있다."""
     since = time.time() - (days + 1) * 86400
@@ -1113,72 +1114,28 @@ def scan_costs(days=COST_DAYS):
         cache = {}
     if cache.get("version") != 3:  # 요청 시각을 더해서(공유 사용량 나누기) 기존 집계도 다시 읽는다
         cache = {"version": 3}
-    for svc, root, scan in (("claude", HOME / ".claude" / "projects", _scan_claude_file),
-                            ("gpt", HOME / ".codex" / "sessions", _scan_codex_file)):
-        old, new = cache.get(svc, {}), {}
-        for p in root.rglob("*.jsonl"):
-            try:
-                st = p.stat()
-            except OSError:
-                continue
-            if st.st_mtime < since:
-                continue
-            c = old.get(str(p))
-            if c and c["m"] == st.st_mtime and c["s"] == st.st_size:
-                new[str(p)] = c
-                continue
-            try:
-                new[str(p)] = {"m": st.st_mtime, "s": st.st_size, "rows": scan(p)}
-            except OSError:
-                continue
-        cache[svc] = new
+    cache.pop("gpt", None)  # 예전 Codex 집계(비용 탭용)는 버린다
+    old, new = cache.get("claude", {}), {}
+    for p in (HOME / ".claude" / "projects").rglob("*.jsonl"):
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        if st.st_mtime < since:
+            continue
+        c = old.get(str(p))
+        if c and c["m"] == st.st_mtime and c["s"] == st.st_size:
+            new[str(p)] = c
+            continue
+        try:
+            new[str(p)] = {"m": st.st_mtime, "s": st.st_size, "rows": _scan_claude_file(p)}
+        except OSError:
+            continue
+    cache["claude"] = new
     tmp = COST_CACHE_PATH.with_suffix(".tmp")
     tmp.write_text(json.dumps(cache), encoding="utf-8")
     os.replace(tmp, COST_CACHE_PATH)
     return cache
-
-
-def cost_summary(cache, overrides=None, days=COST_DAYS, now=None):
-    """인사이트 '비용' 탭용: 서비스별 합계, 날짜별 금액, 모델별 토큰·금액."""
-    now = now or time.time()
-    dates = [(datetime.fromtimestamp(now) - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(days - 1, -1, -1)]
-    first = dates[0]
-    out = {"dates": dates, "svc": {}, "pricing_date": "2026-10-03", "basis": "Standard API"}
-    for svc in ("claude", "gpt"):
-        daily, models = defaultdict(float), defaultdict(lambda: {"tokens": 0, "cost": 0.0, "known": True})
-        if svc == "claude":  # 이어 하기·분기한 세션은 같은 응답을 다시 담고 있어 파일을 넘어 한 번만 센다
-            merged = {}
-            for c in (cache.get(svc) or {}).values():
-                merged.update(c["rows"])
-            items = merged.values()
-        else:
-            items = [r for c in (cache.get(svc) or {}).values() for r in c["rows"]]
-        for r in items:
-            day, model = r[0], r[1]
-            if day < first or day > dates[-1]:
-                continue
-            p = price_of(model, overrides)
-            if svc == "claude":
-                i, o, cr, w5, w1 = r[2:7]
-                tokens = i + o + cr + w5 + w1
-                cost = (i * p[0] + o * p[1] + cr * p[2] + w5 * p[3] + w1 * p[4]) / 1e6 if p else 0.0
-            else:
-                i, cr, cw, o = r[2:6]
-                tokens = i + o
-                long_context = len(r) > 6 and r[6] and model.startswith(("gpt-6", "gpt-5.6"))
-                input_factor, output_factor = (2, 1.5) if long_context else (1, 1)
-                cost = ((max(i - cr - cw, 0) * p[0] + cr * p[2] + cw * p[3]) * input_factor
-                        + o * p[1] * output_factor) / 1e6 if p else 0.0
-            m = models[model or "알 수 없음"]
-            m["tokens"] += tokens
-            m["cost"] += cost
-            m["known"] = m["known"] and p is not None
-            daily[day] += cost
-        ms = sorted(({"model": k, **v} for k, v in models.items()), key=lambda m: (-m["cost"], -m["tokens"]))
-        out["svc"][svc] = {"total": sum(daily.values()), "tokens": sum(m["tokens"] for m in ms),
-                           "daily": [round(daily.get(d, 0.0), 4) for d in dates], "models": ms[:8],
-                           "unpriced": sum(m["tokens"] for m in ms if not m["known"])}
-    return out
 
 
 # ── 공유 사용량 나누기(share.py): 이 PC 의 Claude Code 기록 × 환산 계수 ──
@@ -1252,7 +1209,7 @@ def tray_image(levels):
     return img
 
 
-# ── 리밋에 걸려 멈춘 Claude Code 터미널 세션 이어 가기 (윈도우) ──────────
+# ── Claude Code 실행 세션 ────────────────────────────────────────────
 CLAUDE_DIR = HOME / ".claude"
 
 
@@ -1275,532 +1232,301 @@ def proc_start(pid):
         k32.CloseHandle(h)
 
 
-def last_turn(path):
-    """대화 기록(jsonl)의 마지막 user/assistant 항목. 파일 끝 256KB 만 읽는다."""
-    with open(path, "rb") as f:
-        f.seek(0, 2)
-        f.seek(max(0, f.tell() - 262144))
-        lines = f.read().splitlines()
-    for raw in reversed(lines):
+# ── 터미널 답변 알림: 여러 Claude Code 세션 중 답변이 끝난 곳 ──
+TERM_CONFIRM = 2  # idle 이 이만큼(초) 이어져야 끝난 것으로 본다. 도구 사이에 잠깐 바뀌는 상태는 알리지 않는다
+TERM_MAX = 12     # 화면에 보일 세션 수
+
+
+def session_alive(pid, proc_start_raw):
+    """세션 파일의 pid 가 아직 그 Claude Code 프로세스인지(pid 재사용 제외)."""
+    if MAC:
         try:
-            d = json.loads(raw)
-        except ValueError:
+            os.kill(pid, 0)
+        except PermissionError:
+            return True
+        except OSError:
+            return False
+        return True
+    start = proc_start(pid)
+    try:
+        return start is not None and abs(start - int(proc_start_raw or start)) <= 10 ** 7
+    except (TypeError, ValueError):
+        return False
+
+
+def claude_terminals(root=None, alive=session_alive):
+    """실행 중인 Claude Code 대화형 세션: [{"id", "name", "folder", "state", "since"}], 이름순.
+    Claude Code 가 ~/.claude/sessions/<pid>.json 에 적어 두는 상태(busy·idle)와 세션 이름만 읽는다.
+    대화 기록과 옆의 .key 파일은 열지 않는다. state: busy(답변 중) · idle(끝남) · other(그 밖의 상태)."""
+    out = []
+    for f in (root or CLAUDE_DIR / "sessions").glob("*.json"):
+        try:
+            if f.stat().st_size > 65536:
+                continue
+            s = json.loads(f.read_text(encoding="utf-8"))
+            status = s.get("status")
+            if s.get("kind") != "interactive" or not isinstance(status, str):
+                continue
+            pid = int(s["pid"])
+            if pid <= 0 or not alive(pid, s.get("procStart")):
+                continue
+            folder = re.split(r"[\\/]", str(s.get("cwd") or "").rstrip("\\/"))[-1][:60]
+            since = s.get("statusUpdatedAt")
+            out.append({"id": f"{pid}:{str(s.get('sessionId', ''))[:64]}",
+                        "name": str(s.get("name") or folder or f"세션 {pid}")[:40], "folder": folder,
+                        "state": status if status in ("busy", "idle") else "other",
+                        "since": since / 1000 if finite(since, 1, 32503680000000) else 0})
+        except Exception:
             continue
-        if d.get("type") in ("user", "assistant") and not d.get("isSidechain"):
-            return d
+    out.sort(key=lambda t: (t["name"].lower(), t["id"]))
+    return out[:TERM_MAX]
+
+
+def term_finished(watch, terms, now, confirm=TERM_CONFIRM):
+    """답변 중(busy)으로 본 세션이 idle 로 confirm 초 넘게 머물면 한 번 돌려준다.
+    watch: 답변 중으로 본 세션 id 집합(제자리에서 고친다). 위젯을 켤 때 이미 끝나 있던 세션은 알리지 않는다."""
+    done = []
+    for t in terms:
+        if t["state"] == "busy":
+            watch.add(t["id"])
+        elif t["state"] == "idle" and t["id"] in watch and now - t["since"] >= confirm:
+            watch.discard(t["id"])
+            done.append(t)
+    watch.intersection_update(t["id"] for t in terms)  # 닫힌 세션은 잊는다
+    return done
+
+
+# 트레이 알림 콜백(lParam): 사라짐 · 시간 지나 닫힘 · 사용자가 누름
+NIN_BALLOONHIDE = 0x403
+NIN_BALLOONTIMEOUT = 0x404
+NIN_BALLOONUSERCLICK = 0x405
+NOTIFY_CLICK_TTL = 600  # 알림을 띄운 뒤 이 시간(초)이 지나 누르면 아무것도 하지 않는다(사라짐 신호는 늦게 올 수 있어 쓰지 않는다)
+SESSION_ID = re.compile(r"[0-9A-Za-z_-]{8,64}")
+TERM_USE_EVERY = 30  # term_loop 몇 번(2초)마다 세션별 사용량을 다시 셀지 — 기록 파일은 바뀐 것만 다시 읽는다
+
+
+def term_session(tid):
+    """터미널 id("pid:세션ID") → (pid, 세션ID|None)."""
+    pid, _, sid = str(tid).partition(":")
+    try:
+        pid = int(pid)
+    except ValueError:
+        return None, None
+    return pid, sid if SESSION_ID.fullmatch(sid) else None
+
+
+def session_files(sid, root=None):
+    """이 세션의 Claude Code 기록 파일: projects/<폴더>/<세션ID>.jsonl 과 그 세션의 하위 에이전트 기록(<세션ID>/ 아래)."""
+    root = root or CLAUDE_DIR / "projects"
+    if not SESSION_ID.fullmatch(sid or ""):
+        return []
+    return [*root.glob(f"*/{sid}.jsonl"), *root.glob(f"*/{sid}/**/*.jsonl")]
+
+
+def session_rows(sid, memo, root=None):
+    """세션의 응답 행 {키: 행}. memo {경로: (수정 시각, 크기, 행)} 를 제자리에서 고쳐 바뀐 파일만 다시 읽는다."""
+    rows = {}
+    for f in session_files(sid, root):
+        try:
+            st = f.stat()
+            old = memo.get(str(f))
+            if not (old and old[0] == st.st_mtime and old[1] == st.st_size):
+                old = memo[str(f)] = (st.st_mtime, st.st_size, _scan_claude_file(f))
+            rows.update(old[2])
+        except OSError:
+            continue
+    return rows
+
+
+def usage_window(d, now):
+    """세션별 사용량을 셀 Claude 창: (시작 epoch, 지금 사용률, "h5"|"week", 화면 이름). 5시간 창이 있으면 5시간,
+    없으면(5시간 한도가 없는 요금제·창 시작 전) 주간. 모르면 None."""
+    if not d or d.get("src") != "live":
+        return None
+    if d.get("has5") is not False and (d.get("r5") or 0) > now:
+        return d["r5"] - 5 * 3600, d.get("u5"), "h5", "5시간"
+    if d.get("hasw") is not False and (d.get("rw") or 0) > now:
+        return d["rw"] - 7 * 86400, d.get("uw"), "week", "주간"
     return None
 
 
-PANEL_ENTRY = ("claude-vscode",)  # VS Code(계열) 확장 패널에서 띄운 Claude Code
+TERM_RATE_SEC = 1800  # 세션 속도는 최근 30분 동안 쓴 양으로 본다
 
 
-def limited_claude_sessions(entrypoints=("cli",)):
-    """리밋 에러로 끝난 채 떠 있는 Claude Code 세션: [(pid, sessionId, cwd, 에러 문구, 에러 시각)].
-    ~/.claude/sessions/<pid>.json 이 실행 중인 프로세스와 세션을 잇는다. 기본은 터미널(cli) 세션만,
-    확장 패널 세션은 PANEL_ENTRY 로 따로 찾는다(콘솔이 없어 입력 방법이 다르다)."""
-    out = []
-    for f in (CLAUDE_DIR / "sessions").glob("*.json"):
-        try:
-            s = json.loads(f.read_text(encoding="utf-8"))
-            if s.get("entrypoint") not in entrypoints or s.get("kind") != "interactive":
-                continue
-            start = proc_start(s["pid"])
-            if start is None or abs(start - int(s.get("procStart") or start)) > 10 ** 7:  # pid 재사용
-                continue
-            tr = next((CLAUDE_DIR / "projects").glob(f"*/{s['sessionId']}.jsonl"), None)
-            d = tr and last_turn(tr)
-            if d and d.get("type") == "assistant" and d.get("error") == "rate_limit":
-                text = "".join(c.get("text", "") for c in d["message"]["content"] if isinstance(c, dict))
-                out.append((s["pid"], s["sessionId"], s.get("cwd", ""), text, iso_to_epoch(d["timestamp"])))
-        except Exception:
+def term_usage(terms, rows_of, d, state, setting, prices, now, starts=None):
+    """{터미널 id: {"pct": 그 창 사용률 중 이 세션 몫(추정), "usd": API 환산 금액, "span": "5시간"|"주간",
+    "rate": 최근 30분 속도(시간당 %p), "task": starts 에 준 시각부터 쓴 몫(이번 작업, 없으면 None)}}.
+    몫 = 이 세션이 그 창에서 쓴 API 환산 금액 × 환산 계수(공유 사용량 나누기와 같은 값). 창 사용률보다 크게는 보이지 않는다."""
+    starts = starts or {}
+    win = usage_window(d, now)
+    if not win:
+        return {}
+    start, u, span, label = win
+    k, _ = share.pick_k(state, share.resolve_plan(setting, (d or {}).get("plan")), span)
+    out = {}
+    for t in terms:
+        _, sid = term_session(t["id"])
+        if not sid:
             continue
+        events = share.weigh(rows_of(sid).values(), lambda model: price_of(model, prices))
+        usd, _ = share.spent(events, start, now)
+        pct = usd * k
+        if finite(u, 0, 1000):
+            pct = min(pct, u)
+        recent, _ = share.spent(events, now - TERM_RATE_SEC, now)
+        began = starts.get(t["id"])
+        task = share.spent(events, began, now)[0] * k if began else None
+        out[t["id"]] = {"pct": round(pct, 1), "usd": round(usd, 2), "span": label,
+                        "rate": round(recent * k * 3600 / TERM_RATE_SEC, 1),
+                        "task": round(task, 1) if task is not None else None}
     return out
 
 
-RESUME_DELAY = 1  # 리셋 시각에서 이만큼 지나 입력한다
-RESUME_LEAD = 8   # 보조 프로세스를 이만큼 먼저 띄워 기다리게 한다(프로세스·브로커가 뜨는 시간). 입력은 리셋 뒤에만 한다
+CONSOLE_HOSTS = ("conhost.exe", "openconsole.exe")
+WALK_STOP = ("explorer.exe", "svchost.exe", "services.exe", "wininit.exe", "winlogon.exe", "userinit.exe", "sihost.exe")
 
 
-def resume_at(text, err_ts, d):
-    """리밋이 풀리는 시각. 에러가 난 창의 리셋 시각(사용량 API)을 쓰고, 이미 다음 창으로 넘어갔으면
-    에러 문구("resets 2:10pm (Asia/Seoul)")를 읽는다."""
-    weekly = "weekly" in text.lower()
-    r, span = (d.get("rw"), WEEK) if weekly else (d.get("r5"), FIVE_H)
-    if r and r - span <= err_ts < r:
-        return r
-    m = re.search(r"resets\s+(\d{1,2})(?::(\d\d))?\s*([ap]m)", text, re.I)
-    if not m or weekly:
-        return None
-    t = datetime.fromtimestamp(err_ts).replace(
-        hour=int(m[1]) % 12 + (12 if m[3].lower() == "pm" else 0), minute=int(m[2] or 0), second=0, microsecond=0)
-    if t.timestamp() <= err_ts:
-        t += timedelta(days=1)
-    return t.timestamp()
+def console_owner(pid, procs, pseudo):
+    """Windows Terminal·VS Code 터미널(ConPTY)의 세션: pid 에서 부모로 올라가며, 그 프로세스가 붙은 의사 콘솔 창
+    (PseudoConsoleWindow)의 주인 창을 돌려준다. 같은 터미널 프로세스의 창이 여럿이어도 세션이 든 창을 정확히 고른다.
+    pseudo: {의사 콘솔 창이 보고하는 pid: 주인 창}."""
+    seen = set()
+    while pid and pid not in seen and len(seen) < 16:
+        seen.add(pid)
+        parent, exe = procs.get(pid, (0, ""))
+        if exe in WALK_STOP:
+            return None
+        if pseudo.get(pid):
+            return pseudo[pid]
+        pid = parent
+    return None
 
 
-def console_type(pid, text):
-    """pid 가 붙어 있는 콘솔(터미널)의 입력 버퍼에 text 와 Enter 를 넣는다. 창 포커스는 건드리지 않는다.
-    AttachConsole 은 콘솔이 없는 프로세스에서만 되므로 type_into_console 이 별도 프로세스로 부른다."""
-    if not isinstance(text, str) or not 0 < len(text) <= 200 or any(ord(c) < 32 for c in text):
-        return False
-    class KEY(ctypes.Structure):
-        _fields_ = [("bKeyDown", wintypes.BOOL), ("wRepeatCount", wintypes.WORD), ("wVirtualKeyCode", wintypes.WORD),
-                    ("wVirtualScanCode", wintypes.WORD), ("UnicodeChar", wintypes.WCHAR),
-                    ("dwControlKeyState", wintypes.DWORD)]
-
-    class EV(ctypes.Union):
-        _fields_ = [("KeyEvent", KEY), ("_pad", ctypes.c_byte * 16)]
-
-    class REC(ctypes.Structure):
-        _fields_ = [("EventType", wintypes.WORD), ("Event", EV)]
-
-    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    k32.CreateFileW.restype = ctypes.c_void_p
-    k32.FreeConsole()
-    if not k32.AttachConsole(pid):
-        return False
-    try:
-        h = k32.CreateFileW("CONIN$", 0xC0000000, 3, None, 3, 0, None)  # 읽기/쓰기, 공유, OPEN_EXISTING
-        if not h or h == ctypes.c_void_p(-1).value:
-            return False
-        h = ctypes.c_void_p(h)
-
-        def send(units, vk=0, scan=0):
-            recs = (REC * (2 * len(units)))()
-            for i, ch in enumerate(units):
-                for j, down in enumerate((True, False)):
-                    r = recs[2 * i + j]
-                    r.EventType = 1  # KEY_EVENT
-                    r.Event.KeyEvent = KEY(down, 1, vk, scan, ch, 0)
-            n = wintypes.DWORD()
-            return k32.WriteConsoleInputW(h, recs, len(recs), ctypes.byref(n)) and n.value == len(recs)
-
-        raw = text.encode("utf-16-le")  # 이모지 같은 서로게이트 쌍도 UTF-16 단위로 보낸다
-        units = [raw[i:i + 2].decode("utf-16-le", "surrogatepass") for i in range(0, len(raw), 2)]
-        ok = send(units)
-        time.sleep(0.6)  # 한꺼번에 들어온 글자와 붙으면 붙여넣기로 보고 Enter 를 줄바꿈으로 받는다
-        ok = send(["\r"], 0x0D, 0x1C) and ok
-        k32.CloseHandle(h)
-        return bool(ok)
-    finally:
-        k32.FreeConsole()
+def pick_window(pid, procs, windows, folder=""):
+    """pid 에서 부모 프로세스로 올라가며 처음 만나는 보이는 창. 예전 콘솔은 그 단계 프로세스의 콘솔 호스트(conhost) 창도 본다.
+    탐색기·서비스 프로세스에 닿으면 멈춘다(터미널 밖의 창을 고르지 않게). 같은 프로세스의 창이 여럿이면(VS Code 창 여러 개)
+    제목에 작업 폴더 이름이 든 창을 고른다. windows: [(hwnd, 창의 pid, 제목)], procs: {pid: (부모 pid, 실행파일 이름 소문자)}."""
+    seen = set()
+    while pid and pid not in seen and len(seen) < 16:
+        seen.add(pid)
+        parent, exe = procs.get(pid, (0, ""))
+        if exe in WALK_STOP:
+            return None
+        owners = {pid} | {c for c, (pp, e) in procs.items() if pp == pid and e in CONSOLE_HOSTS}
+        mine = [w for w in windows if w[1] in owners]
+        if mine:
+            hit = [w for w in mine if folder and folder.lower() in w[2].lower()]
+            return (hit or mine)[0][0]
+        pid = parent
+    return None
 
 
-def type_into_console(pid, text, not_before=0):
-    """console_type 을 콘솔 없는 별도 프로세스에서 돌린다(위젯이 콘솔에서 실행됐어도 그 콘솔을 놓지 않게).
-    not_before: 보조 프로세스가 이 시각까지 기다렸다가 확인·입력한다."""
-    try:
-        me = [sys.executable] if FROZEN else [sys.executable, str(Path(__file__).resolve())]
-        r = subprocess.run(me + ["--type-into", str(pid), text, f"{not_before:.2f}"],
-                           creationflags=0x00000008, timeout=90)  # DETACHED_PROCESS
-        # 보조 프로세스는 리셋 시각까지 기다리고, 사용량을 새로 조회한 뒤에야 입력한다(브로커 대기 25초 + 시작 시간)
-        return r.returncode == 0
-    except Exception:
-        return False
+if not MAC:
+    class _PROCESSENTRY32W(ctypes.Structure):
+        _fields_ = [("dwSize", ctypes.c_uint32), ("cntUsage", ctypes.c_uint32), ("th32ProcessID", ctypes.c_uint32),
+                    ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", ctypes.c_uint32), ("cntThreads", ctypes.c_uint32),
+                    ("th32ParentProcessID", ctypes.c_uint32), ("pcPriClassBase", ctypes.c_long), ("dwFlags", ctypes.c_uint32),
+                    ("szExeFile", ctypes.c_wchar * 260)]
 
 
-def authorized_console_resume(pid, text, not_before=0):
-    """The helper cannot be used as a general purpose terminal input executable."""
-    cfg = load_config()
-    if not cfg["auto_resume"] or text != cfg["resume_text"]:
-        return False
-    for target, sid, cwd, message, stamp in limited_claude_sessions():
-        if target != pid:
-            continue
-        try:
-            # not_before can only delay the checks below (bounded); it never skips them.
-            try:
-                BROKER.warm()
-            except Exception:
-                pass
-            wait = min(not_before - time.time(), RESUME_LEAD + 5)
-            if wait > 0:
-                time.sleep(wait)
-            # A fresh query is required before the helper sends any input.
-            d = provider_call("fetch", "claude")
-            at = resume_at(message, stamp, d)
-            if not at or time.time() < at + RESUME_DELAY or d["u5"] >= 100 or d["uw"] >= 100:
-                return False
-            # Recheck the option, text and process/session immediately before writing (the wait above can be long).
-            cfg = load_config()
-            if not cfg["auto_resume"] or text != cfg["resume_text"]:
-                return False
-            if (target, sid, cwd, message, stamp) not in limited_claude_sessions():
-                return False
-            return console_type(pid, text)
-        except Exception:
-            return False
-    return False
-
-
-# ── 사이클 예약: 정한 시각에 공식 CLI 로 한 마디를 보내 5시간 창을 그때 시작한다 ──
-CYCLE_GRACE = 600  # 예약 시각에서 이만큼 지났으면(PC 가 꺼져 있었으면) 건너뛴다: 엉뚱한 시각에 창을 열지 않는다
-# 가장 작은 모델에 한 마디. 도구·사용자 설정(훅·플러그인·CLAUDE.md)·세션 저장 없이. --tools 는 뒤의 값을 모두 가져가므로 맨 끝에 둔다
-CYCLE_ARGS = ("-p", "hi", "--safe-mode", "--model", "haiku", "--no-session-persistence", "--tools", "")
-
-
-def cycle_due(times, now, fired):
-    """지금 보낼 예약 [(날짜, "HH:MM")]: 예약 시각부터 CYCLE_GRACE 초 안이고 오늘 아직 다루지 않은 것."""
-    out = []
-    for hhmm in times:
-        at = now.replace(hour=int(hhmm[:2]), minute=int(hhmm[3:]), second=0, microsecond=0)
-        key = (now.strftime("%Y-%m-%d"), hhmm)
-        if 0 <= (now - at).total_seconds() < CYCLE_GRACE and key not in fired:
-            out.append(key)
-    return out
-
-
-def cycle_missed(times, since, now):
-    """since(위젯이 마지막으로 깨어 있던 때)부터 지금 사이에 CYCLE_GRACE 넘게 지나가 버린 오늘의 예약 [(날짜, "HH:MM")]:
-    PC 가 꺼져 있거나 잠들어 놓친 것."""
-    out = []
-    for hhmm in times:
-        at = now.replace(hour=int(hhmm[:2]), minute=int(hhmm[3:]), second=0, microsecond=0)
-        if since < at and (now - at).total_seconds() >= CYCLE_GRACE:
-            out.append((now.strftime("%Y-%m-%d"), hhmm))
-    return out
-
-
-# 켤 때 Claude 시작: PC 를 켜거나 깨운 뒤 이만큼 안에 Claude 토큰이 만료돼 있으면 한 마디를 보낸다
-BOOT_WINDOW = 600
-# PC 가 꺼져 있어 예약을 놓쳤을 때 권하는 클라우드 루틴(공식 문서: 루틴도 구독 사용량에 잡힌다. 정각은 몇 분 늦게 돌 수 있다)
-CLOUD_TIP = "PC 를 켜지 않아도 열려면 Claude Code 에서 /schedule 로 매일 {at} 쯤 \"hi\" 를 보내는 클라우드 루틴을 만들어 보세요"
-
-
-def start_claude_window():
-    """이미 로그인된 공식 Claude Code CLI 로 한 마디를 보낸다(빈 임시 폴더에서, 창 없이). 보냈으면 True.
-    위젯은 로그인 정보를 읽거나 넘기지 않는다: CLI 가 평소처럼 자기 로그인으로 요청한다."""
-    cli = find_cli("claude")
-    # 절대 경로만 실행한다: 윈도우의 which 는 위젯을 띄운 폴더의 claude.cmd 를 먼저 찾는다.
-    # .cmd 로 깔린 CLI 는 cmd.exe 를 거쳐 실행되므로 경로에 셸이 달리 읽는 글자가 있으면 실행하지 않는다
-    if not cli or not os.path.isabs(cli) or any(c in cli for c in "&|<>^%!,;=\r\n"):
-        return False
-    folder = tempfile.mkdtemp(prefix="quotatank-cycle-")
-    proc = None
-    try:
-        # 구독 로그인(기본 프로필)으로 보내야 창이 시작된다: API 키·다른 인증·다른 프로필을 가리키는 환경변수는 넘기지 않는다
-        env = {k: v for k, v in os.environ.items()
-               if not k.upper().startswith(("ANTHROPIC_", "CLAUDE_CODE_USE_")) and k.upper() != "CLAUDE_CONFIG_DIR"}
-        if MAC:  # npm 으로 깐 CLI 는 node 를 PATH 에서 찾는다
-            env["PATH"] = os.pathsep.join([os.path.dirname(cli), *MAC_CLI_DIRS, env.get("PATH", "")])
-        proc = subprocess.Popen([cli, *CYCLE_ARGS], cwd=folder, env=env, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=MAC,
-                                creationflags=0 if MAC else subprocess.CREATE_NO_WINDOW)
-        return proc.wait(timeout=120) == 0
-    except Exception:
-        stop_login(proc)  # 시간 안에 끝나지 않았으면 CLI 가 띄운 자식(node 등)까지 끝낸다
-        return False
-    finally:
-        shutil.rmtree(folder, ignore_errors=True)
-# ── VS Code 확장 패널 세션 이어 가기 (윈도우, 자리 비웠을 때만) ─────────
-# 확장은 이미 열린 세션에 바깥에서 문구를 넣지 않는다(vscode://…/open 의 prompt 는 무시된다).
-# 그래서 사용자가 자리를 비웠을 때만 그 세션의 편집기 창과 패널을 앞으로 띄우고, 포커스가 Claude 입력창이고
-# 그 패널에 이 세션의 한도 안내가 보이는지 UI Automation 으로 확인한 뒤 키 입력을 보낸다.
-# 편집기 창이나 패널 세션이 여럿이어도 된다. 조건이 하나라도 어긋나면 아무것도 입력하지 않는다.
-PANEL_IDLE_SEC = 240  # 윈도우는 입력이 200초쯤 없어야 다른 프로그램이 창을 앞으로 가져오게 둔다
-PANEL_FRAME_ID = "active-frame"  # 확장 패널(webview) 문서의 접근성 id
-PANEL_MAX_AGE = 6 * 3600  # 한도가 풀린 지 이만큼 지난 세션에는 넣지 않는다(며칠 전 멈춘 채 열려 있는 패널)
-PANEL_INPUT_NAME = "Message input"  # 확장 입력창의 aria-label
-EDITORS = {"code.exe": ("vscode", "Code"), "code - insiders.exe": ("vscode-insiders", "Code - Insiders"),
-           "cursor.exe": ("cursor", "Cursor"), "windsurf.exe": ("windsurf", "Windsurf")}  # 실행파일: (URI 스킴, 설정 폴더)
-POWERSHELL = str(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe")
-
-
-def process_exe(pid):
-    """프로세스 실행파일 전체 경로. 못 읽으면 None."""
-    k32 = ctypes.windll.kernel32
-    k32.OpenProcess.restype = ctypes.c_void_p
-    h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
-    if not h:
-        return None
-    h = ctypes.c_void_p(h)
-    try:
-        buf, n = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
-        return buf.value if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)) else None
-    finally:
-        k32.CloseHandle(h)
-
-
-def parent_pid(pid):
-    class ENTRY(ctypes.Structure):
-        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
-                    ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
-                    ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
-                    ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD), ("szExeFile", ctypes.c_wchar * 260)]
+def process_table():
+    """{pid: (부모 pid, 실행파일 이름 소문자)} (윈도우). 실패하면 빈 사전."""
     k32 = ctypes.windll.kernel32
     k32.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
-    snap = k32.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
+    snap = k32.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
     if not snap or snap == ctypes.c_void_p(-1).value:
-        return None
-    snap = ctypes.c_void_p(snap)
+        return {}
+    out, entry = {}, _PROCESSENTRY32W()
+    entry.dwSize = ctypes.sizeof(entry)
     try:
-        e = ENTRY(dwSize=ctypes.sizeof(ENTRY))
-        ok = k32.Process32FirstW(snap, ctypes.byref(e))
+        ok = k32.Process32FirstW(ctypes.c_void_p(snap), ctypes.byref(entry))
         while ok:
-            if e.th32ProcessID == pid:
-                return e.th32ParentProcessID
-            ok = k32.Process32NextW(snap, ctypes.byref(e))
-        return None
+            out[entry.th32ProcessID] = (entry.th32ParentProcessID, entry.szExeFile.lower())
+            ok = k32.Process32NextW(ctypes.c_void_p(snap), ctypes.byref(entry))
     finally:
-        k32.CloseHandle(snap)
+        k32.CloseHandle(ctypes.c_void_p(snap))
+    return out
 
 
-def panel_editor(pid):
-    """확장 패널 세션(claude.exe)을 띄운 편집기의 실행파일 경로. 아는 편집기가 아니면 None."""
-    parent = parent_pid(pid)
-    started, parent_started = proc_start(pid), parent and proc_start(parent)
-    if not parent_started or not started or parent_started > started:  # 부모가 끝나고 pid 가 재사용됐다
-        return None
-    exe = process_exe(parent)
-    return exe if exe and Path(exe).name.lower() in EDITORS else None
+def pseudo_consoles():
+    """{pid: 주인 창} — ConPTY 가 만든 의사 콘솔 창마다 붙은 프로세스와 그 창을 맡은 터미널 창(윈도우). 주인 없는 창은 뺀다."""
+    u32, out, h = ctypes.windll.user32, {}, None
+    u32.FindWindowExW.restype = ctypes.c_void_p
+    u32.GetWindow.restype = ctypes.c_void_p
+    for _ in range(512):
+        h = u32.FindWindowExW(None, ctypes.c_void_p(h) if h else None, "PseudoConsoleWindow", None)
+        if not h:
+            break
+        owner = u32.GetWindow(ctypes.c_void_p(h), 4)  # GW_OWNER
+        pid = ctypes.c_uint32()
+        u32.GetWindowThreadProcessId(ctypes.c_void_p(h), ctypes.byref(pid))
+        if owner and u32.IsWindowVisible(ctypes.c_void_p(owner)):
+            out[pid.value] = owner
+    return out
 
 
-def editor_windows(exe):
-    """exe 로 떠 있는 보이는 편집기 창(제목 있는 최상위 Chromium 창): [(핸들, 프로세스 id, 제목)]. 세다가 실패하면 None."""
-    u32, out, failed = ctypes.windll.user32, [], []
+def top_windows():
+    """보이는 최상위 창 [(hwnd, pid, 제목)] (윈도우). 제목 없는 창·다른 창에 딸린 창은 뺀다."""
+    u32, out = ctypes.windll.user32, []
+    proc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
 
-    @ctypes.WINFUNCTYPE(wintypes.BOOL, ctypes.c_void_p, ctypes.c_void_p)
     def each(hwnd, _):
-        try:
-            h, cls = ctypes.c_void_p(hwnd), ctypes.create_unicode_buffer(64)
-            if u32.IsWindowVisible(h) and not u32.GetWindow(h, 4) and u32.GetWindowTextLengthW(h) > 0:  # GW_OWNER
-                u32.GetClassNameW(h, cls, 64)
-                pid = wintypes.DWORD()
-                u32.GetWindowThreadProcessId(h, ctypes.byref(pid))
-                if cls.value == "Chrome_WidgetWin_1" and (process_exe(pid.value) or "").lower() == exe.lower():
-                    title = ctypes.create_unicode_buffer(512)
-                    u32.GetWindowTextW(h, title, 512)
-                    out.append((hwnd, pid.value, title.value))
-            return True
-        except Exception:  # 하나라도 못 세면 창 수를 믿을 수 없다
-            failed.append(1)
-            return False
-    u32.EnumWindows(each, None)
-    return None if failed else out
-
-
-def foreground_window():
-    """앞에 나와 있는 창: (핸들, 실행파일 경로). 없으면 (None, None)."""
-    u32 = ctypes.windll.user32
-    u32.GetForegroundWindow.restype = ctypes.c_void_p
-    hwnd, pid = u32.GetForegroundWindow(), wintypes.DWORD()
-    if not hwnd:
-        return None, None
-    u32.GetWindowThreadProcessId(ctypes.c_void_p(hwnd), ctypes.byref(pid))
-    return hwnd, process_exe(pid.value)
-
-
-def panel_window(exe, cwd):
-    """세션 폴더(cwd)를 연 편집기 창: (핸들, 프로세스 id). 제목의 폴더 칸이 그 폴더 이름인 창이 정확히 하나일 때만 돌려준다.
-    편집기 제목은 "파일 - 폴더 - Visual Studio Code" 꼴이라 끝에서 둘째 칸만 본다(파일 이름이 폴더 이름과 같은 창을 고르지 않게).
-    같은 이름의 폴더를 두 창에서 열었거나, 폴더 칸을 알 수 없는 창(여러 폴더 작업 영역)이 하나라도 있으면 구분할 수 없어 None."""
-    folder = Path(cwd).name if cwd else ""
-    wins = editor_windows(exe) if folder else None
-    if not wins or any("(Workspace)" in w[2] for w in wins):
-        return None
-    hits = [w for w in wins if len(w[2].split(" - ")) >= 2 and w[2].split(" - ")[-2] == folder]
-    return hits[0][:2] if len(hits) == 1 else None
-
-
-def limit_marker(message):
-    """한도 안내 문구에서 패널 화면과 맞춰 볼 조각("resets3:45pm"). 리셋 시각이 없으면 None(확인할 수 없어 입력하지 않는다)."""
-    m = re.search(r"resets\s+\d{1,2}(?::\d\d)?\s*[ap]m", message or "", re.I)
-    return re.sub(r"\s+", "", m[0]).lower() if m else None
-
-
-def last_input_tick():
-    class LASTINPUTINFO(ctypes.Structure):
-        _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
-    info = LASTINPUTINFO(cbSize=ctypes.sizeof(LASTINPUTINFO))
-    ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info))
-    return info.dwTime
-
-
-def idle_seconds():
-    """마지막 키보드·마우스 입력 뒤 지난 초."""
-    return ((ctypes.windll.kernel32.GetTickCount() - last_input_tick()) & 0xFFFFFFFF) / 1000
-
-
-def screen_locked():
-    """잠금 화면이면 입력 데스크톱을 열 수 없다."""
-    u32 = ctypes.windll.user32
-    u32.OpenInputDesktop.restype = ctypes.c_void_p
-    h = u32.OpenInputDesktop(0, False, 0x0100)  # DESKTOP_SWITCHDESKTOP
-    if not h:
+        if u32.IsWindowVisible(hwnd) and not u32.GetWindow(hwnd, 4):  # GW_OWNER
+            n = u32.GetWindowTextLengthW(hwnd)
+            if n:
+                buf = ctypes.create_unicode_buffer(n + 1)
+                u32.GetWindowTextW(hwnd, buf, n + 1)
+                pid = ctypes.c_uint32()
+                u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                out.append((hwnd, pid.value, buf.value))
         return True
-    u32.CloseDesktop(ctypes.c_void_p(h))
-    return False
+    u32.EnumWindows(proc(each), 0)
+    return out
 
 
-def user_busy():
-    """발표·전체 화면(화면 공유·영상 포함)·방해 금지 중인지. 입력이 없어도 자리를 비운 게 아닐 수 있다."""
-    state = ctypes.c_int()
-    if ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state)) != 0:
-        return True
-    # NOT_PRESENT(화면 보호기), BUSY, RUNNING_D3D_FULL_SCREEN, PRESENTATION_MODE, QUIET_TIME, APP(전체 화면 앱)
-    return state.value in (1, 2, 3, 4, 6, 7)
-
-
-def user_away():
-    return idle_seconds() >= PANEL_IDLE_SEC and not screen_locked() and not user_busy()
-
-
-# 포커스가 있는 요소의 프로세스·이름·글자, 그리고 그 요소가 든 패널 문서의 마지막 글 120조각에 QT_MARKER 가 보이는지(1/0)
-UIA_FOCUS_SCRIPT = (
-    "[Console]::OutputEncoding=[Text.Encoding]::UTF8;Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes;"
-    "$A=[System.Windows.Automation.AutomationElement];$e=$A::FocusedElement;if(-not $e){exit 1};"
-    "$t=[char]0;try{$t=$e.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(400)}catch{};"
-    "$shown=0;if($env:QT_MARKER){$w=[System.Windows.Automation.TreeWalker]::RawViewWalker;$f=$e;$i=0;"
-    "while($f -ne $null -and $f.Current.AutomationId -ne $env:QT_FRAME -and $i -lt 20){$f=$w.GetParent($f);$i++};"
-    "if($f -ne $null -and $f.Current.AutomationId -eq $env:QT_FRAME){"
-    "$c=New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty,[System.Windows.Automation.ControlType]::Text);"
-    "$n=@($f.FindAll([System.Windows.Automation.TreeScope]::Descendants,$c)|ForEach-Object{$_.Current.Name});"
-    "$tail=(($n|Select-Object -Last 120) -join '') -replace '\\s','';"
-    "if($tail.ToLower().Contains($env:QT_MARKER)){$shown=1}}};"
-    "[Console]::Out.Write(\"$($e.Current.ProcessId)`t$($e.Current.Name)`t$shown`t$t\")")
-
-
-def focused_ui(marker=None):
-    """키보드 포커스가 있는 UI 요소: (프로세스 id, 접근성 이름, 입력된 글자, 그 패널 끝에 marker 가 보이는지). 못 읽으면 None.
-    입력된 글자를 못 읽으면 "\\0" 이 온다(비어 있다고 보지 않는다). marker 는 limit_marker 가 만든 영숫자·콜론 조각만 받는다.
-    파이썬 의존성을 늘리지 않으려고 윈도우에 기본으로 있는 UI Automation(.NET)을 PowerShell 로 부른다."""
-    if marker is not None and not re.fullmatch(r"[a-z0-9:]{6,20}", marker):
-        return None
-    try:
-        r = subprocess.run([POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", UIA_FOCUS_SCRIPT],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
-                           env=dict(os.environ, QT_MARKER=marker or "", QT_FRAME=PANEL_FRAME_ID),
-                           creationflags=0x08000000)  # CREATE_NO_WINDOW
-        pid, name, shown, text = r.stdout.split("\t", 3)
-        return int(pid), name, text, shown == "1"
-    except (OSError, ValueError, subprocess.TimeoutExpired):
-        return None
-
-
-def ctrl_enter_to_send(exe):
-    """편집기 설정에서 claudeCode.useCtrlEnterToSend 를 켰는지(그러면 Enter 대신 Ctrl+Enter 로 보낸다)."""
-    folder = EDITORS[Path(exe).name.lower()][1]
-    try:
-        raw = (Path(os.environ.get("APPDATA", HOME)) / folder / "User" / "settings.json").read_text(encoding="utf-8")
-    except (OSError, ValueError):
+def focus_terminal_window(pid, folder=""):
+    """Claude Code 세션(pid)이 돌고 있는 터미널 창(윈도우 터미널·VS Code·콘솔)을 앞으로 가져온다. 성공하면 True.
+    윈도우 터미널의 탭까지 고르지는 못한다(창만 앞으로)."""
+    if MAC:
         return False
-    return bool(re.search(r'"claudeCode\.useCtrlEnterToSend"\s*:\s*true', raw))
+    procs = process_table()
+    hwnd = console_owner(pid, procs, pseudo_consoles()) or pick_window(pid, procs, top_windows(), folder)
+    if not hwnd:
+        return False
+    return raise_window(hwnd)
 
 
-def send_input(events):
-    """키 이벤트 [(가상 키, 스캔 코드, 플래그)] 를 SendInput 한 번으로 보낸다(다른 입력이 끼어들지 않는다)."""
-    class KEYBDINPUT(ctypes.Structure):
-        _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD),
-                    ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
-
-    class UNION(ctypes.Union):
-        _fields_ = [("ki", KEYBDINPUT), ("_pad", ctypes.c_byte * 32)]
-
-    class INPUT(ctypes.Structure):
-        _fields_ = [("type", wintypes.DWORD), ("u", UNION)]
-    arr = (INPUT * len(events))()
-    for i, (vk, scan, flags) in enumerate(events):
-        arr[i].type = 1  # INPUT_KEYBOARD
-        arr[i].u.ki = KEYBDINPUT(vk, scan, flags, 0, 0)
-    return ctypes.windll.user32.SendInput(len(events), arr, ctypes.sizeof(INPUT)) == len(events)
-
-
-def text_events(text):
-    raw = text.encode("utf-16-le")  # 이모지 같은 서로게이트 쌍도 UTF-16 단위로 보낸다
-    units = [int.from_bytes(raw[i:i + 2], "little") for i in range(0, len(raw), 2)]
-    return [(0, u, flags) for u in units for flags in (0x0004, 0x0004 | 0x0002)]  # KEYEVENTF_UNICODE, KEYUP
+def raise_window(hwnd):
+    """창을 맨 앞으로. 누른 입력은 WebView2 자식 프로세스가 받아서 위젯 프로세스는 창을 바꿀 권한이 없다 —
+    지금 맨 앞 창의 입력 스레드에 잠깐 붙어서 바꾼다."""
+    u32, k32 = ctypes.windll.user32, ctypes.windll.kernel32
+    u32.GetForegroundWindow.restype = ctypes.c_void_p
+    h = ctypes.c_void_p(hwnd)
+    if u32.IsIconic(h):
+        u32.ShowWindow(h, 9)  # SW_RESTORE
+    fg = u32.GetForegroundWindow()
+    mine, theirs = k32.GetCurrentThreadId(), u32.GetWindowThreadProcessId(ctypes.c_void_p(fg), None) if fg else 0
+    joined = bool(theirs and theirs != mine and u32.AttachThreadInput(mine, theirs, True))
+    try:
+        u32.BringWindowToTop(h)
+        ok = u32.SetForegroundWindow(h)
+    finally:
+        if joined:
+            u32.AttachThreadInput(mine, theirs, False)
+    return bool(ok) and u32.GetForegroundWindow() == hwnd
 
 
-def enter_events(ctrl):
-    enter = [(0x0D, 0x1C, 0), (0x0D, 0x1C, 0x0002)]
-    return [(0x11, 0x1D, 0)] + enter + [(0x11, 0x1D, 0x0002)] if ctrl else enter
+def task_text(pct):
+    return "" if pct is None else f" · 이번 작업 {round(pct)}%" if pct >= 0.5 else " · 이번 작업 1% 미만"
 
 
-def panel_precheck(pid, cwd):
-    """조회·창 조작 전에 하는 로컬 검사. 통과하면 (편집기 실행파일, 그 세션 폴더를 연 창 핸들, 창 프로세스 id), 아니면 None."""
-    exe = panel_editor(pid)
-    if not exe or not user_away():
-        return None
-    win = panel_window(exe, cwd)
-    return (exe, *win) if win else None
-
-
-def panel_type(pid, sid, text, cwd, message):
-    """확장 패널 세션 sid 의 입력창에 text 를 넣고 보낸다. message 는 그 세션을 멈춘 한도 안내 문구다.
-    "skip": 아무것도 입력하지 않았다(다시 시도해도 된다). "typed": 글자는 넣었지만 Enter 직전 확인에 실패해 보내지 않았다.
-    "sent": Enter 까지 보냈다. 글자를 넣은 뒤에는 결과와 상관없이 다시 시도하지 않는다."""
-    marker = limit_marker(message)
-    if (not marker or not re.fullmatch(r"[0-9A-Za-z_-]{1,128}", sid or "")
-            or not 0 < len(text) <= 200 or any(ord(c) < 32 for c in text)):
-        return "skip"
-    ready = panel_precheck(pid, cwd)
-    if not ready:
-        return "skip"
-    exe, hwnd, editor_pid = ready
-    same = lambda a: (a or "").lower() == exe.lower()
-    front = lambda: foreground_window() == (hwnd, exe) or (foreground_window()[0] == hwnd and same(foreground_window()[1]))
-    tick = last_input_tick()
-    ctrl = ctrl_enter_to_send(exe)  # 글자를 넣기 전에 읽어 둔다(넣은 뒤에는 실패할 수 있는 일을 하지 않는다)
-    u32 = ctypes.windll.user32
-    if not front():  # 그 폴더의 창을 먼저 앞으로: 편집기는 주소(URI)를 앞에 있는 창으로 넘긴다
-        u32.SetForegroundWindow(ctypes.c_void_p(hwnd))
-        for _ in range(12):
-            time.sleep(0.25)
-            if front():
-                break
-        else:
-            return "skip"  # 윈도우가 앞으로 가져오게 두지 않았다. 다른 창에 세션을 열지 않게 여기서 그만둔다
-    u32.AllowSetForegroundWindow(editor_pid)
-    os.startfile(f"{EDITORS[Path(exe).name.lower()][0]}://anthropic.claude-code/open?session={sid}")  # 이미 열린 패널을 보여 준다
-    time.sleep(2.5)  # 패널이 그려지고 입력창 포커스가 돌아올 때까지
-    ui = focused_ui(marker)
-    if (not ui or ui[1] != PANEL_INPUT_NAME or ui[2].strip() or not ui[3] or not same(process_exe(ui[0]))
-            or last_input_tick() != tick or not front()):
-        return "skip"  # 입력창이 아니거나, 쓰던 글이 있거나(못 읽으면 "\0"), 한도 안내가 보이지 않거나, 사용자가 돌아왔다
-    try:  # 여기부터는 글자가 들어갔을 수 있다: 무슨 일이 있어도 "skip" 으로 돌아가 다시 시도하게 두지 않는다
-        if not send_input(text_events(text)):
-            return "typed"
-        tick = last_input_tick()  # 방금 보낸 입력으로 바뀐 값
-        time.sleep(0.4)
-        ui = focused_ui()  # Enter 직전에 다시: 같은 입력창에 정확히 text 만 있어야 보낸다
-        if (not ui or ui[1] != PANEL_INPUT_NAME or ui[2].strip() != text.strip() or not same(process_exe(ui[0]))
-                or last_input_tick() != tick or not front()):
-            return "typed"
-        return "sent" if send_input(enter_events(ctrl)) else "typed"
-    except Exception:
-        return "typed"
-
-
-def authorized_panel_resume(pid, text):
-    """authorized_console_resume 의 확장 패널판: "skip" | "sent"(전송 확인) | "unverified"(입력했지만 확인 못 함).
-    설정과 로컬 조건을 먼저 보고, 최신 한도를 다시 조회한 뒤, 보낸 뒤에는 대화 기록에서 리밋 에러가
-    마지막 항목이 아니게 됐는지(실제로 전송됐는지) 확인한다."""
-    cfg = load_config()
-    if not (cfg["auto_resume"] and cfg["panel_resume"]) or text != cfg["resume_text"]:
-        return "skip"
-    for item in limited_claude_sessions(PANEL_ENTRY):
-        if item[0] != pid:
-            continue
-        try:
-            if not panel_precheck(pid, item[2]):  # 조회보다 로컬 검사를 먼저(조건이 안 되면 서버에 묻지 않는다)
-                return "skip"
-            d = provider_call("fetch", "claude")
-            at = resume_at(item[3], item[4], d)
-            if not at or time.time() < at + 30 or d["u5"] >= 100 or d["uw"] >= 100:
-                return "skip"
-            if item not in limited_claude_sessions(PANEL_ENTRY):
-                return "skip"
-            result = panel_type(pid, item[1], text, item[2], item[3])
-        except Exception:
-            return "skip"
-        if result != "sent":
-            return "unverified" if result == "typed" else "skip"
-        for _ in range(15):
-            time.sleep(2)
-            if item not in limited_claude_sessions(PANEL_ENTRY):
-                return "sent"
-        return "unverified"
-    return "skip"
+def term_message(done, use=None):
+    """끝남 알림 문구. use 에 이번 작업이 쓴 몫(task)이 있으면 붙인다: "meokcap 터미널 답변이 끝났어요 · 이번 작업 3%"."""
+    use = use or {}
+    names = [t["name"] for t in done]
+    if len(names) == 1:
+        return f"{names[0]} 터미널 답변이 끝났어요" + task_text((use.get(done[0].get("id")) or {}).get("task"))
+    return f"답변이 끝난 터미널 {len(names)}개: " + ", ".join(names)
 
 
 # ── 조회 간격 ──────────────────────────────────────────────────────────
@@ -1828,7 +1554,7 @@ def next_poll(poll_sec, level, d, retry_after, now, idle_sec=300, steps=(120, 24
 
 
 def credit_daily(rows):
-    """브로커가 준 날짜별 API 금액에서 ["YYYY-MM-DD", 달러] 모양만 남긴다(인사이트 비용 쪽에 쓴다)."""
+    """브로커가 준 날짜별 API 금액에서 ["YYYY-MM-DD", 달러] 모양만 남긴다(지금은 화면에 그리지 않는다)."""
     out = []
     for r in rows if isinstance(rows, list) else []:
         if (isinstance(r, list) and len(r) == 2 and isinstance(r[0], str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", r[0])
@@ -1854,12 +1580,38 @@ def credit_cycle(day, now):
     return start.timestamp(), end.timestamp()
 
 
+def hf_value(raw):
+    """브로커가 준 Higgsfield 크레딧에서 정해진 숫자·플랜만 남긴다. 잔액이 이상하면 None."""
+    if not isinstance(raw, dict) or not finite(raw.get("credits"), -1e6, 1e9) or not finite(raw.get("observed_at"), 0, 1e11):
+        return None
+    plan = raw.get("plan")
+    out = {"credits": float(raw["credits"]), "plan": plan if isinstance(plan, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,23}", plan) else "",
+           "observed_at": float(raw["observed_at"])}
+    for key, low, high in (("granted_at", 0, 1e11), ("grant", 0, 1e9), ("used", -1e9, 1e9), ("week", -1e9, 1e9)):
+        out[key] = float(raw[key]) if finite(raw.get(key), low, high) else None
+    return out
+
+
+def add_month(t, now):
+    """지난 지급 시각(epoch) 다음의, now 이후 첫 '같은 날짜'(이 PC 시각). 그달에 그날이 없으면 그달 마지막 날.
+    지급 기록이 한두 달 밀려 있어도(지급을 못 봤어도) 앞으로 올 날짜를 준다."""
+    start = datetime.fromtimestamp(t)
+    year, month = start.year, start.month
+    for _ in range(36):
+        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+        day = min(start.day, calendar.monthrange(year, month)[1])
+        nxt = start.replace(year=year, month=month, day=day).timestamp()
+        if nxt > now:
+            return nxt
+    return None
+
+
 # ── shared state ────────────────────────────────────────────────────────
 class Core:
     def __init__(self):
         self.cfg = load_config()
         self.hist = History()
-        enabled = {s[0] for s in SERVICES if s[0] != "gemini" or self.cfg.get("gemini_enabled", False)} | {a["id"] for a in self.cfg.get("accounts", [])}
+        enabled = {s[0] for s in SERVICES if service_on(self.cfg, s[0])} | {a["id"] for a in self.cfg.get("accounts", [])}
         # 첫 응답 전(또는 API가 막혔을 때)에는 마지막 기록 값을 보여 준다
         self.data = {k: {"u5": r["u5"], "r5": r["r5"], "uw": r["uw"], "rw": r["rw"], "plan": "", "src": "log", "observed_at": r["t"],
                          **({"has5": False} if r.get("has5") is False else {})}
@@ -1869,7 +1621,6 @@ class Core:
         self.lock = threading.Lock()
         self.status = {}  # 서비스 장애 상태
         self.login = None  # 진행 중인 계정 추가 로그인 {"provider", "name", "dir", "started", "state", "msg"}
-        self.cost = None  # 토큰·비용 집계 (인사이트 비용 탭)
         self.next_at = {}  # 서비스·계정별 다음 조회 시각 (next_poll)
         self.limited = {}  # 서비스·계정별 연속 429 횟수
         self.share_state = load_share_state()  # 환산 계수: 직접 맞춘 값·혼자 쓸 때 배운 값
@@ -1884,7 +1635,9 @@ class Core:
         self.switching = False
         # API 크레딧: 관리자 키가 저장돼 있는지(None = 아직 모름), 이번 주기에 쓴 금액·확인 시각·그 주기 시작, 오류
         self.update = None  # 새 버전("1.2.3")이 있으면
+        self.update_notes = ""  # 그 릴리스의 변경 내역(release_notes 로 고른 글자)
         self.credit = {"has_key": None, "spent": None, "daily": [], "observed_at": None, "since": None, "err": ""}
+        self.hf = {"value": None, "err": "", "tried": 0}  # Higgsfield 크레딧: 브로커가 준 마지막 값(hf_value 로 고른 것), 오류, 마지막 조회 시각
 
     # ── 작업 계정 ──
     def sync_work(self):
@@ -2016,8 +1769,8 @@ class Core:
                     found = fetch_update()
                 except Exception:
                     found = None
-                if found and found != self.update:
-                    self.update = found
+                if found and found[0] != self.update:
+                    self.update, self.update_notes = found
                     self.on_update()
             time.sleep(UPDATE_POLL)
 
@@ -2077,6 +1830,44 @@ class Core:
                 "daily": c.get("daily") or [] if current else [],
                 "err": c["err"] if c["has_key"] else ""}
 
+    def _fetch_hf(self, force=False):
+        """Higgsfield 크레딧: 켜 두었으면 HF_POLL 마다 브로커에 묻는다(브로커가 Higgsfield CLI 를 실행한다). 429 는 next_poll 로 늦춘다."""
+        with self.lock:
+            if not self.cfg.get("hf_enabled"):
+                self.next_at.pop("higgsfield", None)
+                return
+            now = time.time()
+            early = force and not self.limited.get("higgsfield") and now - self.hf.get("tried", 0) >= HF_MIN
+            if not (now >= self.next_at.get("higgsfield", 0) or early):
+                return
+            self.hf["tried"] = now
+        value = retry = error = None
+        try:
+            value = hf_value(provider_call("hf", "higgsfield"))
+        except RateLimited as ex:
+            retry = ex.retry_after or 0
+        except Exception as ex:
+            error = str(ex)[:120] if type(ex) is RuntimeError else "Higgsfield 크레딧 조회 실패"
+        with self.lock:
+            self.next_at["higgsfield"], self.limited["higgsfield"] = next_poll(
+                HF_POLL, self.limited.get("higgsfield", 0), None, retry, time.time())
+            if value:
+                self.hf.update(value=value, err="")
+            elif retry is not None:
+                self.hf["err"] = f"요청 많음 · {hm(self.next_at['higgsfield'])}에 다시 조회"
+            else:
+                self.hf["err"] = error or "Higgsfield 크레딧 조회 실패"
+
+    def hf_view(self, now=None):
+        """화면에 보낼 Higgsfield 크레딧. 꺼 두었으면 None. 다음 지급은 지난 구독 지급 + 1개월로 추정한다."""
+        now = time.time() if now is None else now
+        with self.lock:
+            if not self.cfg.get("hf_enabled"):
+                return None
+            v, err = dict(self.hf["value"] or {}), self.hf["err"]
+        nxt = add_month(v["granted_at"], now) if v.get("granted_at") else None
+        return {**v, "next_grant": nxt, "err": err}
+
     def _credit_alert(self, now):
         """API 크레딧이 사라지기 3일 전·하루 전에 한 번씩 알릴 문구(없으면 None). 남은 금액을 알면 함께, 5달러 미만이면 알리지 않는다."""
         v = self.credit_view(now)
@@ -2109,7 +1900,7 @@ class Core:
                      "fetch", a["provider"], None if work.get(a["provider"]) == a["id"] else a["path"]))
                  for a in accounts if a.get("provider") in provider_meta.BY_KEY]
         jobs = [(key, fn) for key, _, fn in services + extra
-                if (key != "gemini" or self.cfg.get("gemini_enabled", False)) and due(key)]
+                if service_on(self.cfg, key) and due(key)]
         if not jobs:
             return
         claude_change = None  # (이전 값, 새 값): 창이 끝났는지 보고 환산 계수를 배운다
@@ -2129,7 +1920,7 @@ class Core:
                     error = str(ex)[:120] if type(ex) is RuntimeError else "조회 실패 · 로그인 또는 네트워크를 확인하세요"
                 done = time.time()
                 with self.lock:
-                    if key == "gemini" and not self.cfg.get("gemini_enabled", False):
+                    if not service_on(self.cfg, key):
                         continue  # 조회 중 꺼진 서비스의 응답을 되살리지 않는다.
                     if key not in {s[0] for s in SERVICES} and not any(a["id"] == key for a in self.cfg.get("accounts", [])):
                         continue  # 조회하는 사이에 연결 해제한 계정
@@ -2207,26 +1998,17 @@ class Api:
         # Do not hand the object graph to the bridge: dispatch only these functions.
         names = ("insights", "theme", "detail_size", "fit_insights", "ins_minimize", "ins_close") if insights else (
             "state", "refresh", "choose_account_file", "add_account", "login_options", "start_login",
-            "cancel_login", "remove_account", "rename_account", "move_account", "switch_account", "set_gemini_enabled", "fit", "set_compact", "set_compact_hidden", "toggle_topmost",
+            "cancel_login", "remove_account", "rename_account", "move_account", "switch_account", "set_gemini_enabled", "set_gpt_enabled", "fit", "set_compact", "set_compact_hidden", "toggle_topmost",
             "toggle_startup", "theme", "set_theme", "open_insights", "toggle_shared_split", "set_share_plan",
-            "calibrate_share", "reset_share_calibration", "toggle_remote_view", "toggle_cycle_start", "set_cycle_times", "toggle_boot_start",
-            "set_credit", "set_credit_key", "welcome", "finish_welcome", "open_update", "quit")
+            "calibrate_share", "reset_share_calibration",
+            "set_credit", "set_credit_key", "set_hf_enabled", "set_option", "focus_terminal", "welcome", "finish_welcome", "open_update", "quit")
         win.expose(*(getattr(self, n) for n in names))
 
     def state(self):
         return self._app.state()
 
     def insights(self):
-        a = self._app
-        with a.lock:
-            data = dict(a.data)
-        out = insights_data(a.hist, data, time.time())
-        out["cost"] = a.cost
-        out["api_credit"] = a.credit_view()  # 실제 API 크레딧 사용(관리자 키가 있을 때 날짜별 금액)
-        if a.cfg.get("shared_split") and a.share_ready:  # Claude 5시간 창별 내 몫·다른 곳
-            out["share"] = share.past_windows(a.hist.svc_rows("claude"), a.share_events(), a.share_state,
-                                              a.cfg.get("share_plan"), (data.get("claude") or {}).get("plan"), time.time())
-        return out
+        return insights_data(self._app.hist, time.time())
 
     def refresh(self):
         now = time.monotonic()
@@ -2278,19 +2060,24 @@ class Api:
             default_email = None
         a = self._app
         with a.lock:
-            accounts = list(a.cfg.get("accounts", []))
-            if len(accounts) >= 20:
-                return {"error": "추가 계정은 최대 20개까지 연결할 수 있어요"}
-            same = [x for x in accounts if x["provider"] == provider]
-            if (file == p.DEFAULT_FILE.resolve() or any(Path(x["path"]) == file for x in same)
-                    or email and (email == default_email or any(x.get("email") == email for x in same))):
-                return {"error": f"이미 연결된 계정이에요{f' ({email})' if email else ''}. 다른 계정으로 로그인하세요"}
-            accounts.append({"id": "account_" + uuid.uuid4().hex, "provider": provider,
-                             "name": name, "path": str(file), **({"email": email} if email else {})})
-            a.cfg["accounts"] = accounts
-            if not save_config(a.cfg):
-                a.cfg["accounts"] = accounts[:-1]
-                return {"error": "설정을 저장하지 못했습니다. 저장 폴더 권한을 확인하세요"}
+            # 꺼 둔 Codex 의 기본 로그인 파일을 고르면 계정을 더하지 않고 기본 카드를 켠다(잠금을 나와서)
+            turn_on = provider in OPTIONAL and not service_on(a.cfg, provider) and file == p.DEFAULT_FILE.resolve()
+            if not turn_on:
+                accounts = list(a.cfg.get("accounts", []))
+                if len(accounts) >= 20:
+                    return {"error": "추가 계정은 최대 20개까지 연결할 수 있어요"}
+                same = [x for x in accounts if x["provider"] == provider]
+                if (file == p.DEFAULT_FILE.resolve() or any(Path(x["path"]) == file for x in same)
+                        or email and (email == default_email or any(x.get("email") == email for x in same))):
+                    return {"error": f"이미 연결된 계정이에요{f' ({email})' if email else ''}. 다른 계정으로 로그인하세요"}
+                accounts.append({"id": "account_" + uuid.uuid4().hex, "provider": provider,
+                                 "name": name, "path": str(file), **({"email": email} if email else {})})
+                a.cfg["accounts"] = accounts
+                if not save_config(a.cfg):
+                    a.cfg["accounts"] = accounts[:-1]
+                    return {"error": "설정을 저장하지 못했습니다. 저장 폴더 권한을 확인하세요"}
+        if turn_on:
+            return self._set_service(provider, True)
         a.wake.set()
         return {"ok": True}
 
@@ -2318,7 +2105,8 @@ class Api:
         return {"providers": opts, "found": found}
 
     def open_update(self):
-        """새 버전 받는 곳(GitHub 릴리스 페이지, 고정 주소)을 브라우저로 연다."""
+        """새 버전 받는 곳(GitHub 릴리스 페이지, 고정 주소)을 브라우저로 연다. 실행파일 사용자는 여기서 다시 받는다.
+        링크(소스로 실행 중이면 업데이트 명령)는 화면이 클립보드에 넣고, 트레이에서는 tray_update 가 넣는다."""
         import webbrowser
         webbrowser.open(RELEASES_URL)
 
@@ -2354,6 +2142,12 @@ class Api:
                 r = self.add_account(item.get("provider"), "", item["path"]) if ok else {"error": "계정"}
                 if r.get("error"):
                     failed.append(r["error"])
+            try:
+                codex_found = bool(provider_call("default_email", "gpt")) or provider_meta.BY_KEY["gpt"].DEFAULT_FILE.exists()
+            except Exception:
+                codex_found = False
+            if codex_found:
+                self.set_gpt_enabled(True)
             if choice["gemini"]:
                 r = self.set_gemini_enabled(True)
                 if r and r.get("error"):
@@ -2459,30 +2253,38 @@ class Api:
 
     def set_gemini_enabled(self, enabled):
         """Gemini는 사용자가 켠 뒤에만 브로커로 조회한다."""
-        if type(enabled) is not bool:
+        return self._set_service("gemini", enabled)
+
+    def set_gpt_enabled(self, enabled):
+        """Codex 도 Gemini 처럼 사용자가 켠 뒤에만 조회·표시한다(로그인이 없는 사람에게 빈 카드를 보이지 않게)."""
+        return self._set_service("gpt", enabled)
+
+    def _set_service(self, key, enabled):
+        if type(enabled) is not bool or key not in OPTIONAL:
             return {"error": "활성화 여부를 확인하세요"}
         a = self._app
+        flag = f"{key}_enabled"
         with a.lock:
-            previous = a.cfg.get("gemini_enabled", False)
+            previous = a.cfg.get(flag, False)
             if previous == enabled:
                 return {"ok": True}
             hidden = a.cfg.get("compact_hidden", [])
-            a.cfg["gemini_enabled"] = enabled
-            shown = [k for k in hidden if k != "gemini"] if enabled else list(hidden)
-            # Gemini만 표시하던 사용자가 꺼도 빈 위젯이 되지 않게 한다.
-            keys = ["claude", "gpt"] + [x["id"] for x in a.cfg.get("accounts", [])]
+            a.cfg[flag] = enabled
+            shown = [k for k in hidden if k != key] if enabled else list(hidden)
+            # 그 서비스만 표시하던 사용자가 꺼도 빈 위젯이 되지 않게 한다.
+            keys = [k for k in ("claude", *OPTIONAL) if k != key and service_on(a.cfg, k)] + [x["id"] for x in a.cfg.get("accounts", [])]
             if not enabled and all(k in shown for k in keys):
                 shown.remove("claude")
             a.cfg["compact_hidden"] = shown
             if not save_config(a.cfg):
-                a.cfg["gemini_enabled"] = previous
+                a.cfg[flag] = previous
                 a.cfg["compact_hidden"] = hidden
                 return {"error": "서비스 설정을 저장하지 못했습니다"}
-            if enabled and not a.limited.get("gemini"):
-                a.next_at.pop("gemini", None)
+            if enabled and not a.limited.get(key):
+                a.next_at.pop(key, None)
             if not enabled:
-                a.data.pop("gemini", None)
-                a.err.pop("gemini", None)
+                a.data.pop(key, None)
+                a.err.pop(key, None)
         a.wake.set()
         if callable(getattr(a, "on_status", None)):
             a.on_status()
@@ -2628,33 +2430,6 @@ class Api:
     def reset_share_calibration(self):
         self._app.reset_share_calibration()
 
-    def toggle_remote_view(self):
-        """폰에서 보기 켜기/끄기. {"on": 켜졌는지, "url": 폰에서 열 주소, "qr": 그 주소의 QR 코드(행마다 0·1 문자열), "msg": 주소가 없을 때 안내 문구}"""
-        a = self._app
-        a.cfg["remote_view"] = not a.cfg.get("remote_view", False)
-        save_config(a.cfg)
-        if a.tray:
-            on_main(a.tray.update_menu)
-        return a.sync_remote()
-
-    def toggle_cycle_start(self):
-        """사이클 예약 켜기/끄기."""
-        a = self._app
-        a.cfg["cycle_start"] = not a.cfg.get("cycle_start", False)
-        save_config(a.cfg)
-        if a.tray:
-            on_main(a.tray.update_menu)
-        return a.cfg["cycle_start"]
-
-    def toggle_boot_start(self):
-        """켤 때 Claude 시작 켜기/끄기."""
-        a = self._app
-        a.cfg["boot_start"] = not a.cfg.get("boot_start", False)
-        save_config(a.cfg)
-        if a.tray:
-            on_main(a.tray.update_menu)
-        return a.cfg["boot_start"]
-
     def set_credit(self, day, amount):
         """API 크레딧 결제일(1~31, 0 = 끔)과 한 달 크레딧(100 · 200달러). 바뀐 주기는 바로 다시 조회한다."""
         a = self._app
@@ -2687,11 +2462,51 @@ class Api:
         a.wake.set()
         return a.credit_view()
 
-    def set_cycle_times(self, text):
-        """예약 시각("8:00, 13:30" 같은 글이나 목록). 올바른 시각만 4개까지 받고, 저장한 목록을 돌려준다."""
-        self._app.cfg["cycle_times"] = cycle_times(text)
-        save_config(self._app.cfg)
-        return self._app.cfg["cycle_times"]
+    def focus_terminal(self, tid):
+        """터미널 목록에서 누른 세션의 창을 앞으로. 지금 목록에 있는 세션 id 만 받는다(임의 pid 를 받지 않는다)."""
+        if not isinstance(tid, str) or len(tid) > 80:
+            return {"error": "다시 시도하세요"}
+        term = next((t for t in list(self._app.terms) if t["id"] == tid), None)
+        if not term:
+            return {"error": "닫힌 터미널이에요"}
+        if MAC:
+            return {"error": "맥에서는 아직 터미널로 이동할 수 없어요"}
+        pid, _ = term_session(tid)
+        try:
+            ok = focus_terminal_window(pid, term.get("folder") or "")
+        except Exception:
+            ok = False
+        return {"ok": True} if ok else {"error": "터미널 창을 찾지 못했어요"}
+
+    OPTIONS = ("reset_alert", "term_alert", "term_sound", "status_check", "update_check")  # 메뉴에서 켜고 끄는 값(불리언만)
+
+    def set_option(self, name, on):
+        """위젯 메뉴의 알림 설정. OPTIONS 의 이름과 불리언만 받는다."""
+        a = self._app
+        if name not in self.OPTIONS or type(on) is not bool:
+            return {"error": "다시 시도하세요"}
+        a.cfg[name] = on
+        save_config(a.cfg)
+        if name == "term_sound" and on:
+            play_term_sound()  # 어떤 소리인지 들려준다
+        if a.tray:
+            on_main(a.tray.update_menu)
+        return {"ok": True}
+
+    def set_hf_enabled(self, on):
+        """Higgsfield 크레딧 카드 켜기·끄기. 켜면 바로 한 번 조회한다(429 로 기다리는 중이면 기다린다)."""
+        a = self._app
+        if type(on) is not bool:
+            return {"error": "다시 시도하세요"}
+        with a.lock:
+            was, a.cfg["hf_enabled"] = a.cfg.get("hf_enabled", False), on
+            if not on:
+                a.hf.update(value=None, err="")
+            elif not was and not a.limited.get("higgsfield"):  # 꺼짐 → 켜짐일 때만 바로 조회한다
+                a.next_at.pop("higgsfield", None)
+        save_config(a.cfg)
+        a.wake.set()
+        return a.hf_view()
 
     def theme(self):
         return self._app.cfg["theme"]
@@ -2731,9 +2546,6 @@ class WebWidget(Core):
         super().__init__()
         self.webview = webview
         self.wake = threading.Event()
-        self.boot_until = time.time() + BOOT_WINDOW  # 켤 때 Claude 시작을 할 수 있는 마지막 시각(깨어날 때 다시 연다)
-        self.boot_done = False
-        self.cycle_fired = set()  # 다룬 사이클 예약 (날짜, "HH:MM"): 보냈거나, 창이 돌고 있었거나, 놓쳐서 알렸다
         self.api = Api(self)
         self.win = None
         self.ins_win = self.ins_hwnd = None
@@ -2741,15 +2553,15 @@ class WebWidget(Core):
         self._save_timer = None
         self._top_timer = None  # 윈도우: 앞 창이 바뀐 뒤 가려졌는지 확인할 예약
         self.tray = None
+        self._notify_click = None  # 마지막 알림을 누르면 할 일과 띄운 시각(윈도우). 새 알림이 오면 바뀐다
+        self._notify_lock = threading.Lock()
         self.hidden = False
         self.alerted = set()
+        self.terms = []  # 실행 중인 Claude Code 세션의 답변 상태(term_loop 가 채운다)
         self.hwnd = None  # 윈도우: 위젯 창 핸들 (place 가 실제 픽셀로 배치)
         self._placed = None  # place 가 마지막으로 놓은 창 자리 [l, t, r, b]: 이 자리로 온 이동은 사용자가 옮긴 게 아니다
         self._center_at = None  # 더블클릭한 자리: (마우스 x, y, 작업 영역, 배율, 시각)
         self._last_fit = None
-        self.remote = None  # 폰에서 보기 서버: (서버, Tailscale 주소, 폰에서 열 주소, 주소의 QR 코드)
-        self.remote_msg = ""  # 켰는데 주소가 없을 때 안내 문구
-        self.remote_lock = threading.Lock()
 
     def state(self):
         with self.lock:
@@ -2758,7 +2570,7 @@ class WebWidget(Core):
             order, names = card_order(self.cfg), dict(self.cfg.get("names", {}))
         svc = {}
         for key in [s[0] for s in SERVICES] + [a["id"] for a in accounts]:
-            if key == "gemini" and not self.cfg.get("gemini_enabled", False):
+            if not service_on(self.cfg, key):
                 continue
             d = data.get(key)
             if not d:
@@ -2769,6 +2581,8 @@ class WebWidget(Core):
             day_start = day_end(datetime.now(), self.cfg["day_reset_hour"]).timestamp() - 86400
             starts = [s for s, _ in windows(self.hist, key) if s >= day_start]
             svc[key] = dict(d, hist=hist, starts=starts)
+            if d.get("has5") is False:  # 5시간 창이 없는 계정: 그래프는 이번 주 주간 사용률 곡선
+                svc[key]["whist"] = week_series(self.hist.svc_rows(key), d.get("rw"))
             day0 = day_start_usage(self.hist.svc_rows(key), d.get("rw"), day_start)
             if day0 is not None:  # 오늘 쓸 몫: 기준 시각의 주간 사용률에서 출발한다
                 svc[key]["day0"] = day0
@@ -2779,166 +2593,35 @@ class WebWidget(Core):
         with self.lock:
             status = dict(self.status)
             login = {k: self.login[k] for k in ("provider", "state", "msg")} if self.login else None
-        remote = self.remote
         with self.lock:
             work = {p: self.work.get(p) or p for p in ("claude", "gpt")}  # 서비스 → 기본 로그인 자리에 있는 카드
-        return {"svc": svc, "err": err, "fetched_at": self.fetched_at, "status": status, "credit": self.credit_view(), "update": self.update,
+        return {"svc": svc, "err": err, "fetched_at": self.fetched_at, "status": status, "credit": self.credit_view(), "hf": self.hf_view(),
+                "update": self.update, "update_notes": self.update_notes if self.update else "",
+                "update_cmd": update_command() if self.update else None, "update_url": RELEASES_URL,
                 "accounts": [{k: a.get(k, "") for k in ("id", "name", "provider", "email")} for a in accounts],
+                "terms": [dict(t) for t in self.terms],
                 "order": order, "names": names, "login": login, "work": work,
                 "cfg": {"compact": self.cfg["compact"], "topmost": self.cfg["topmost"],
                         "startup": startup_enabled(), "packaged": PACKAGED, "east": self.anchored_east(),
                         "stale_after": self.stale_after(),
                         "day_reset_hour": self.cfg["day_reset_hour"],
                         "theme": self.cfg["theme"], "mac": MAC, "compact_hidden": self.cfg["compact_hidden"],
-                        "gemini_enabled": self.cfg.get("gemini_enabled", False),
+                        "gemini_enabled": self.cfg.get("gemini_enabled", False), "gpt_enabled": self.cfg.get("gpt_enabled", False),
                         "onboarded": self.cfg.get("onboarded", True),
                         "shared_split": self.cfg.get("shared_split", False), "share_plan": self.cfg.get("share_plan", "auto"),
-                        "remote_view": self.cfg.get("remote_view", False), "remote_url": remote[2] if remote else "",
-                        "remote_qr": remote[3] if remote else [], "remote_msg": self.remote_msg,
-                        "cycle_start": self.cfg.get("cycle_start", False), "cycle_times": list(self.cfg.get("cycle_times", [])),
-                        "boot_start": self.cfg.get("boot_start", False),
+                        **{k: self.cfg.get(k, True) for k in Api.OPTIONS},
                         "credit_day": self.cfg.get("credit_day", 0), "credit_amount": self.cfg.get("credit_amount", 100),
-                        "credit_key": self.credit["has_key"]}}
+                        "credit_key": self.credit["has_key"], "hf_enabled": self.cfg.get("hf_enabled", False)}}
 
-    # ── 사이클 예약 ──
-    def run_cycle(self, fired, now):
-        """예약 시각이 됐고 Claude 의 5시간 창이 쉬고 있으면 한 마디를 보내 그때 시작하게 한다.
-        최신 값으로 창이 돌고 있거나 주간 한도가 찬 것을 알면 보내지 않는다(값을 모르면 보낸다).
-        예약 하나당 하루 한 번만 다루고, 때가 된 예약이 여럿이어도 한 번만 보낸다. 실패해도 다시 보내지 않는다."""
-        due = cycle_due(self.cfg.get("cycle_times", []), now, fired)
-        if not due:
-            return
-        fired.update(due)
-        with self.lock:  # 공식 CLI 는 기본 로그인 자리의 계정(작업 계정)으로 보낸다
-            d = dict(self.data.get(getattr(self, "work", {}).get("claude") or "claude") or {})
-        ts = now.timestamp()
-        if d.get("has5") is False:  # 5시간 창이 없는 계정(Max 등): 시작할 창이 없으니 사용량만 쓰게 된다
-            return
-        if d.get("src") == "live" and ((d.get("r5") or 0) > ts or d.get("uw", 0) >= 100 and (d.get("rw") or 0) > ts):
-            return
-        if start_claude_window():
-            self.wake.set()  # 새 창의 리셋 시각을 바로 받아 온다
-            self.tray_notify(f"예약한 {due[0][1]}에 Claude 5시간 창을 시작했어요")
-        else:
-            self.tray_notify("예약한 시각에 Claude 를 시작하지 못했어요 · Claude Code 설치와 로그인을 확인해 주세요")
-
-    def tip_missed_cycles(self, since, now):
-        """PC 가 꺼져 있는 동안 지나간 사이클 예약이 있으면, PC 없이 도는 클라우드 루틴을 권한다(하루 예약마다 한 번)."""
-        if not self.cfg.get("cycle_start"):
-            return
-        missed = [k for k in cycle_missed(self.cfg.get("cycle_times", []), since, now) if k not in self.cycle_fired]
-        if missed:
-            self.cycle_fired.update(missed)
-            at = missed[-1][1]
-            self.tray_notify(f"PC 가 꺼져 있어 {at} 사이클 예약을 놓쳤어요 · " + CLOUD_TIP.format(at=at))
-
-    def woke(self, since, now):
-        """잠자기·최대 절전에서 깨어났다: 켤 때 Claude 시작을 한 번 더 할 수 있게 하고, 놓친 예약을 알리고, 바로 조회한다."""
-        self.boot_until, self.boot_done = now.timestamp() + BOOT_WINDOW, False
-        self.tip_missed_cycles(since, now)
-        self.wake.set()
-
-    def boot_start(self):
-        """켤 때 Claude 시작: 켜거나 깨운 뒤 BOOT_WINDOW 안에 Claude 토큰이 만료돼 있으면 공식 CLI 로 한 마디를 보내
-        토큰을 갱신하고 5시간 창을 연다(만료 토큰으로는 조회하지 않아 그대로면 Claude Code 를 켤 때까지 지난 값만 보인다).
-        켤 때(깨울 때)마다 한 번만. 보내기 시작했으면 True."""
-        with self.lock:
-            err = self.err.get(getattr(self, "work", {}).get("claude") or "claude") or ""  # 작업 계정의 카드
-        if (not self.cfg.get("boot_start") or self.boot_done or time.time() > self.boot_until
-                or not err.startswith(provider_meta.TOKEN_EXPIRED)):
-            return False
-        self.boot_done = True
-        threading.Thread(target=self._boot_send, daemon=True).start()
-        return True
-
-    def _boot_send(self):
-        if start_claude_window():
-            self.wake.set()  # 갱신된 토큰으로 바로 조회한다
-            self.tray_notify("Claude 를 시작해 토큰을 갱신했어요")  # 5시간 창이 없는 계정도 있어 창 시작은 말하지 않는다
-        else:
-            self.tray_notify("켤 때 Claude 를 시작하지 못했어요 · Claude Code 설치와 로그인을 확인해 주세요")
-
-    def cycle_loop(self):
-        fired = self.cycle_fired
-        with self.lock:  # 위젯이 마지막으로 깨어 있던 때: 지난 기록의 시각(없으면 오늘 0시)
-            seen = [d.get("observed_at") or 0 for d in self.data.values()]
-        today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
-        last = max([today] + [datetime.fromtimestamp(t) for t in seen if t])
-        first = True
+    def wake_loop(self):
+        """잠자기·최대 절전에서 깨어나면 바로 조회한다. 20초마다 도는데 시계가 크게 건너뛰었으면 잠들었다 깨어난 것이다."""
+        last = time.time()
         while True:
             time.sleep(20)
-            now = datetime.now()
-            try:
-                if first:  # 트레이가 뜬 뒤에 알린다
-                    self.tip_missed_cycles(last, now)
-                elif (now - last).total_seconds() > CYCLE_GRACE:  # 20초마다 도는데 크게 건너뛰었다 = 잠들었다 깨어났다
-                    self.woke(last, now)
-            except Exception:
-                pass
-            first, last = False, now
-            if self.cfg.get("cycle_start"):
-                try:
-                    self.run_cycle(fired, datetime.now())
-                except Exception:
-                    pass
-                if len(fired) > 40:  # 지난 날 기록은 버린다
-                    today = datetime.now().strftime("%Y-%m-%d")
-                    fired.intersection_update({k for k in fired if k[0] == today})
-
-    # ── 폰에서 보기 ──
-    def remote_state(self):
-        """폰에서 보기로 내보내는 값. 화면에 보이는 카드와 같은 순서·이름이고, remote_values 가 이름·숫자·오류 문구만 남긴다.
-        위젯이 이미 가진 값만 쓰고 새로 조회하지 않는다. 폰이 자주 물어도 5초에 한 번만 다시 만든다."""
-        now = time.monotonic()
-        cached = getattr(self, "_remote_cache", None)
-        if cached and now - cached[0] < 5:
-            return cached[1]
-        st = self.state()
-        base = {p.KEY: p.NAME for p in provider_meta.ALL}
-        # 이름을 비우고 연결한 계정은 이메일이 이름이다. 이메일은 내보내지 않고 서비스 이름으로 바꾼다
-        public = lambda name, kind: base.get(kind, "") if "@" in name else name
-        cards = {k: (public(st["names"].get(k) or n, k), k) for k, n in base.items()}
-        cards.update({a["id"]: (public(a["name"], a["provider"]), a["provider"]) for a in st["accounts"]})
-        out = remote_values([(k, *cards[k]) for k in st["order"] if k in cards], st["svc"], st["err"], st["cfg"]["stale_after"],
-                            st["cfg"].get("day_reset_hour", 6))
-        self._remote_cache = (now, out)
-        return out
-
-    def sync_remote(self):
-        """설정과 Tailscale 연결에 맞춰 폰에서 보기 서버를 띄우거나 내린다. 서버는 이 PC 의 Tailscale 주소에만 붙는다."""
-        with self.remote_lock:
-            on = self.cfg.get("remote_view", False)
-            ip = tailnet_ip() if on else None
-            if self.remote and self.remote[1] != ip:  # 껐거나 Tailscale 이 끊겼거나 주소가 바뀌었다
-                self.remote[0].shutdown()
-                self.remote[0].server_close()
-                self.remote = None
-            msg = ""
-            if on and not ip:
-                msg = "Tailscale 에 연결하면 주소가 나와요"
-            elif on and not self.remote:
-                if not REMOTE_TOKEN.fullmatch(self.cfg.get("remote_token", "")):
-                    self.cfg["remote_token"] = new_remote_token()
-                    save_config(self.cfg)
-                token = self.cfg["remote_token"]
-                try:
-                    app = remote_app(WEB_DIR, f"{ip}:{REMOTE_PORT}", token, self.remote_state)
-                    url = f"http://{ip}:{REMOTE_PORT}/{token}/"
-                    code = qr.rows(url)  # 서버를 띄우기 전에 만든다(실패해도 서버가 남지 않게)
-                    self.remote = (serve_remote(app, ip, REMOTE_PORT), ip, url, code)
-                except OSError:
-                    msg = f"{REMOTE_PORT}번 포트를 다른 프로그램이 쓰고 있어요"
-            self.remote_msg = msg
-            return {"on": on, "url": self.remote[2] if self.remote else "", "qr": self.remote[3] if self.remote else [], "msg": msg}
-
-    def remote_loop(self):
-        """Tailscale 이 위젯보다 늦게 켜지거나 다시 연결돼도 따라가게 30초마다 맞춘다."""
-        while True:
-            try:
-                self.sync_remote()
-            except Exception:
-                pass
-            time.sleep(30)
+            now = time.time()
+            if now - last > 600:
+                self.wake.set()
+            last = now
 
     def stale_after(self):
         """실시간 값을 이 초보다 오래 확인하지 못하면 '이전 기록'으로 본다. 화면·트레이·리셋 알림이 같은 기준을 쓴다."""
@@ -2966,8 +2649,8 @@ class WebWidget(Core):
                 synced = time.monotonic()
             self._fetch_all(force)
             self._fetch_credit(force)
+            self._fetch_hf(force)
             self.update_tray()
-            self.boot_start()
             with self.lock:
                 due = min(self.next_at.values(), default=time.time() + self.cfg["poll_sec"])
             force = self.wake.wait(max(1, min(due - time.time(), 3600)))
@@ -3019,7 +2702,6 @@ class WebWidget(Core):
                 pass
             try:
                 cache = scan_costs()
-                self.cost = cost_summary(cache, self.cfg.get("prices"))
                 with self.share_lock:
                     self.share_rows = claude_rows(cache)
                     self.share_ready = True
@@ -3115,22 +2797,18 @@ class WebWidget(Core):
               lambda: self.toggle_visible(), default=True),
             M("새로고침", lambda: self.api.refresh()),
             M("인사이트·예측", lambda: self.open_insights()),
-            M(lambda _: f"새 버전 {self.update} 받기", lambda: self.api.open_update(), visible=lambda _: bool(self.update)),
+            M(lambda _: f"새 버전 {self.update} " + ("업데이트 명령 복사" if update_command() else "받기"), lambda: self.tray_update(),
+              visible=lambda _: bool(self.update)),
             pystray.Menu.SEPARATOR,
             M("항상 위", lambda: self.api.toggle_topmost(), checked=lambda _: self.cfg["topmost"]),
             M("로그인 시 실행" if MAC else "시작 앱 설정 열기" if PACKAGED else "윈도우 시작 시 실행",
               lambda: toggle_startup(), checked=None if PACKAGED else lambda _: STARTUP_FILE.exists()),
             M("리셋 알림음", lambda: self.toggle_reset_alert(), checked=lambda _: self.cfg["reset_alert"]),
+            M("터미널 답변 끝나면 알림 (Claude Code)", lambda: self.toggle_term_alert(), checked=lambda _: self.cfg["term_alert"]),
+            M("  └ 소리도", lambda: self.toggle_term_sound(), checked=lambda _: self.cfg["term_sound"], enabled=lambda _: self.cfg["term_alert"]),
             M("Claude 공유 사용량 나눠 보기", lambda: self.api.toggle_shared_split(), checked=lambda _: self.cfg.get("shared_split", False)),
-            M("폰에서 보기 (Tailscale)", lambda: self.api.toggle_remote_view(), checked=lambda _: self.cfg.get("remote_view", False)),
-            M("사이클 예약 (정한 시각에 Claude 5시간 창 시작)", lambda: self.api.toggle_cycle_start(), checked=lambda _: self.cfg.get("cycle_start", False)),
-            M("켤 때 Claude 시작 (토큰이 만료돼 있으면 한 마디 보내 갱신)", lambda: self.api.toggle_boot_start(), checked=lambda _: self.cfg.get("boot_start", False)),
             *([M("메뉴 막대에 사용률 표시", lambda: self.toggle_menubar_text(),
                  checked=lambda _: self.cfg["menubar_text"])] if MAC else []),
-            *([] if MAC else [M(f"리밋 풀리면 Claude 이어 가기 (\"{self.cfg['resume_text']}\")",
-                                lambda: self.toggle_auto_resume(), checked=lambda _: self.cfg["auto_resume"]),
-                              M("  └ VS Code 패널도 (자리 비웠을 때, 실험)", lambda: self.toggle_panel_resume(),
-                                checked=lambda _: self.cfg["panel_resume"], enabled=lambda _: self.cfg["auto_resume"])]),
             M("테마", pystray.Menu(*(
                 M(label, (lambda v: lambda: self.set_theme(v))(v),
                   checked=(lambda v: lambda _: self.cfg["theme"] == v)(v), radio=True)
@@ -3140,6 +2818,8 @@ class WebWidget(Core):
         )
         self.tray = pystray.Icon("QuotaTank", Image.open(WEB_DIR / "icon.ico"), "QuotaTank", menu)
         self._tray_key = None
+        if not MAC:
+            self.hook_notify_click()
         self.tray.run_detached()  # 맥은 pywebview 가 돌리는 NSApplication 루프에 얹힌다
 
     def toggle_visible(self):
@@ -3182,7 +2862,7 @@ class WebWidget(Core):
 
     def _due_resets(self, watch, names, now):
         with self.lock:
-            data = {k: d for k, d in self.data.items() if k != "gemini" or self.cfg.get("gemini_enabled", False)}
+            data = {k: d for k, d in self.data.items() if service_on(self.cfg, k)}
             accounts = {**self.cfg.get("names", {}), **{a["id"]: a["name"] for a in self.cfg.get("accounts", [])}}
         fired = []
         for (key, label), (r, u) in list(watch.items()):
@@ -3202,88 +2882,125 @@ class WebWidget(Core):
                     watch[(key, label)] = (r, u)
         return fired
 
-    def toggle_auto_resume(self):
-        self.cfg["auto_resume"] = not self.cfg["auto_resume"]
+    def toggle_term_alert(self):
+        self.cfg["term_alert"] = not self.cfg["term_alert"]
         save_config(self.cfg)
 
-    def toggle_panel_resume(self):
-        self.cfg["panel_resume"] = not self.cfg["panel_resume"]
+    def toggle_term_sound(self):
+        self.cfg["term_sound"] = not self.cfg["term_sound"]
         save_config(self.cfg)
+        if self.cfg["term_sound"]:
+            play_term_sound()
 
-    def resume_loop(self):
-        """리밋 에러로 멈춘 Claude Code 터미널 세션(VS Code 터미널 포함)에, 리밋이 풀리는 시각에 맞춰 resume_text 를
-        입력해 이어 가게 한다. 보조 프로세스를 RESUME_LEAD 초 먼저 띄워 리셋 시각까지 기다리게 하므로 리셋 1~3초 안에 들어간다.
-        Claude Code 가 스스로 이어 갔으면 마지막 항목이 에러가 아니라 건너뛴다.
-        VS Code 확장 패널 세션(panel_resume)은 콘솔이 없어 키 입력으로 보내므로, 자리를 비웠을 때만 5초마다 따로 본다."""
-        done, attempts, due, live, scan_at, d = set(), {}, {}, {}, 0, {}
+    def term_use(self, terms, memo, starts=None):
+        """세션별로 지금 Claude 창(5시간, 없으면 주간)을 얼마나 썼는지. 실패하면 빈 사전(목록은 그대로 보인다)."""
+        if not terms:
+            memo.clear()
+            return {}
+        live = {sid for _, sid in map(term_session, (t["id"] for t in terms)) if sid}
+        for path in [k for k in memo if live.isdisjoint((Path(k).stem, *Path(k).parent.parts))]:
+            del memo[path]  # 닫힌 세션의 기록은 잊는다(하위 에이전트 기록은 <세션ID>/ 아래)
+        with self.lock:
+            d = dict(self.data.get("claude") or {})
+        try:
+            return term_usage(terms, lambda sid: session_rows(sid, memo), d, self.share_state,
+                              self.cfg.get("share_plan"), self.cfg.get("prices"), time.time(), starts)
+        except Exception:
+            return {}
+
+    def focus_term(self, term):
+        """알림을 누르면: 그 세션이 아직 목록에 있을 때만(닫힌 뒤 pid 가 재사용됐으면 엉뚱한 창을 띄우지 않게) 터미널 창을 앞으로."""
+        if MAC or not any(t["id"] == term["id"] for t in list(self.terms)):
+            return
+        pid, _ = term_session(term["id"])
+        try:
+            focus_terminal_window(pid, term.get("folder") or "")
+        except Exception:
+            pass
+
+    def term_loop(self):
+        """여러 Claude Code 세션 중 답변이 끝난 곳을 알린다. 세션 파일 몇 개만 읽어 가벼우므로 2초마다 본다."""
+        watch, done_at = set(), {}  # done_at: 세션 id → 알린 시각(화면이 그 점을 잠깐 반짝인다)
+        memo, use, tick = {}, {}, 0  # 세션별 사용량: 기록 파일 memo, 마지막 계산, 몇 번째 확인인지
+        began, last_task = {}, {}  # 답변을 시작한 시각(이번 작업), 끝난 작업이 쓴 몫
         while True:
-            time.sleep(.5)
-            if not self.cfg["auto_resume"]:
+            time.sleep(2)
+            if not self.cfg["term_alert"]:
+                watch.clear()
+                done_at.clear()
+                self.terms = []
                 continue
+            try:
+                terms = claude_terminals()
+            except Exception:
+                terms = []
             now = time.time()
-            scan = now >= scan_at
-            if scan:  # 멈춘 세션은 5초마다 찾고, 입력할 시각은 0.5초마다 본다
-                scan_at = now + 5
-                with self.lock:  # 멈춘 세션은 기본 로그인 자리의 계정(작업 계정)으로 돈다
-                    d = dict(self.data.get(getattr(self, "work", {}).get("claude") or "claude") or {})
-                live = {}
-                for pid, sid, cwd, text, ts in limited_claude_sessions():
-                    at = resume_at(text, ts, d)
-                    if not at:
-                        continue
-                    # 보조 프로세스를 띄울 때까지는 최신 값으로 고치고, 그 뒤로는 기억한 시각을 쓴다
-                    # (리셋 뒤에는 에러 문구의 분 단위 시각만 남는다)
-                    if (sid, ts) not in due or now < due[(sid, ts)] - RESUME_LEAD:
-                        due[(sid, ts)] = at
-                    live[(sid, ts)] = (pid, cwd, due[(sid, ts)])
-            jobs = []
-            for key, (pid, cwd, at) in live.items():
-                tries, retry_at = attempts.get(key, (0, 0))
-                if key in done or tries >= 3 or now < max(at - RESUME_LEAD, retry_at):
-                    continue
-                attempts[key] = (tries + 1, now + (RESUME_LEAD + 15 if not tries else 120))
-                jobs.append((key, pid, cwd, at, tries))
-            sent = []
-            if jobs:
-                text = self.cfg["resume_text"]
-                with ThreadPoolExecutor(max_workers=4) as pool:  # 멈춘 세션이 여럿이어도 같은 시각에 넣는다
-                    results = list(pool.map(lambda j: type_into_console(j[1], text, j[3] + RESUME_DELAY), jobs))
-                for (key, pid, cwd, at, tries), ok in zip(jobs, results):
-                    if ok:
-                        done.add(key)
-                        sent.append(Path(cwd).name or cwd)
-                    elif tries == 2:
-                        self.tray_notify("Claude 이어가기 실패 · 터미널에서 직접 계속해 주세요")
-            # 서버가 요청을 줄이라고 한 동안(429)은 확인 조회를 보내지 않게 기다린다. 풀린 지 오래된 한도 에러는 건드리지 않는다
-            if scan and self.cfg.get("panel_resume") and not MAC and not self.limited.get("claude"):
-                for pid, sid, cwd, text, ts in limited_claude_sessions(PANEL_ENTRY):
-                    at = resume_at(text, ts, d)
-                    if (sid, ts) in done or not at or now < at + 30 or now > at + PANEL_MAX_AGE:
-                        continue
-                    if not user_away():
-                        continue  # 자리에 있거나 발표·전체 화면 중이면 기다린다(시도 횟수에 넣지 않는다)
-                    tries, retry_at = attempts.get(("panel", sid, ts), (0, 0))
-                    if tries >= 4 or now < retry_at:
-                        continue
-                    attempts[("panel", sid, ts)] = (tries + 1, now + 60)
-                    result = authorized_panel_resume(pid, self.cfg["resume_text"])
-                    if result == "sent":
-                        done.add((sid, ts))
-                        sent.append((Path(cwd).name or cwd) + " (VS Code)")
-                    elif result == "unverified":  # 글자를 넣은 뒤에는 다시 시도하지 않는다(다른 곳에 두 번 들어가지 않게)
-                        done.add((sid, ts))
-                        self.tray_notify("VS Code 패널에 입력했지만 전송을 확인하지 못했어요 · 패널을 확인해 주세요")
-                    elif tries == 3:
-                        self.tray_notify("VS Code 패널 이어 가기 실패 · 패널에서 직접 계속해 주세요")
-            if sent:
-                self.tray_notify("리밋이 풀려 Claude 를 이어 갔어요: " + ", ".join(sent))
+            for t in terms:
+                if t["state"] == "busy":
+                    began.setdefault(t["id"], t["since"] or now)
+            done = term_finished(watch, terms, now)
+            done_at.update((t["id"], now) for t in done)
+            done_at = {t["id"]: done_at[t["id"]] for t in terms if t["id"] in done_at}
+            ids = {t["id"] for t in terms}
+            if done or tick % TERM_USE_EVERY == 0 or set(use) - ids or ids - set(use):  # 끝난 순간엔 이번 작업 몫을 새로 센다
+                use = self.term_use(terms, memo, {k: v for k, v in began.items() if k in ids})
+            tick += 1
+            for t in done:
+                task = (use.get(t["id"]) or {}).get("task")
+                if task is not None:
+                    last_task[t["id"]] = task
+                began.pop(t["id"], None)
+            for k in list(began):  # 끝나지 않고 닫힌 세션·끝남 확인 전 다시 idle 이 된 세션
+                if k not in ids or next(t for t in terms if t["id"] == k)["state"] == "idle" and k not in watch:
+                    began.pop(k)
+            last_task = {k: v for k, v in last_task.items() if k in ids}
+            self.terms = [dict(t, done=done_at.get(t["id"], 0), use=use.get(t["id"]), task=last_task.get(t["id"])) for t in terms]
+            if done:
+                if self.cfg["term_sound"]:
+                    play_term_sound()
+                first = done[0]  # 알림을 누르면 (여럿이면 첫) 세션의 터미널 창으로
+                self.tray_notify(term_message(done, use), lambda: self.focus_term(first))
 
     def on_update(self):
         self.tray_notify(f"새 버전 {self.update} 이 나왔어요 · 메뉴에서 받을 수 있어요")
         if self.tray:
             on_main(self.tray.update_menu)
 
-    def tray_notify(self, msg):
+    def tray_update(self):
+        """트레이의 새 버전 메뉴: 소스로 실행 중이면 업데이트 명령을, 실행파일이면 받는 곳 링크를 복사한다(실행파일은 페이지도 연다)."""
+        cmd = update_command()
+        if cmd:
+            ok = copy_text(cmd)
+            self.tray_notify("업데이트 명령을 복사했어요 · 터미널에 붙여 넣어 실행한 뒤 위젯을 다시 켜세요" if ok
+                             else "복사하지 못했어요 · 터미널에서 git pull 하세요")
+            return
+        self.api.open_update()
+        if copy_text(RELEASES_URL):
+            self.tray_notify("받는 곳을 열고 링크도 복사했어요 · 새 실행파일로 바꿔 주세요")
+
+    def hook_notify_click(self):
+        """윈도우 알림을 누르면 트레이 창에 NIN_BALLOONUSERCLICK 이 온다. pystray 는 이를 버리므로 가로채 마지막 알림의 할 일을 한다."""
+        try:
+            from pystray._util import win32
+            handlers = self.tray._message_handlers
+            original = handlers[win32.WM_NOTIFY]
+        except Exception:
+            return
+
+        def on_notify(wparam, lparam):
+            if lparam == NIN_BALLOONUSERCLICK:
+                with self._notify_lock:
+                    item, self._notify_click = self._notify_click, None
+                if item and time.time() - item[1] < NOTIFY_CLICK_TTL:
+                    threading.Thread(target=item[0], daemon=True).start()
+                return 0
+            return original(wparam, lparam)
+        handlers[win32.WM_NOTIFY] = on_notify
+
+    def tray_notify(self, msg, on_click=None):
+        """알림을 띄운다. on_click: 윈도우에서 그 알림을 누르면 부를 함수(맥은 아직 없음)."""
+        with self._notify_lock:
+            self._notify_click = (on_click, time.time()) if on_click else None
         if MAC:
             return mac_notify(msg)
         if not self.tray:
@@ -3313,7 +3030,7 @@ class WebWidget(Core):
         now = time.time()
         lines, levels = ["QuotaTank"], []
         for key, name, _ in SERVICES:
-            if key == "gemini" and not self.cfg.get("gemini_enabled", False):
+            if not service_on(self.cfg, key):
                 levels.append(None)
                 continue
             d = data.get(key)
@@ -3474,10 +3191,9 @@ class WebWidget(Core):
         threading.Thread(target=self.status_loop, daemon=True).start()
         threading.Thread(target=self.update_loop, daemon=True).start()
         threading.Thread(target=self.login_loop, daemon=True).start()
-        threading.Thread(target=self.remote_loop, daemon=True).start()
-        threading.Thread(target=self.cycle_loop, daemon=True).start()
+        threading.Thread(target=self.wake_loop, daemon=True).start()
+        threading.Thread(target=self.term_loop, daemon=True).start()
         if not MAC:
-            threading.Thread(target=self.resume_loop, daemon=True).start()
             threading.Thread(target=watch_foreground, args=(self.on_foreground,), daemon=True).start()
         # icon: 윈도우 작업 표시줄·Alt+Tab 에 파이썬 로고 대신 이 앱 아이콘
         self.webview.settings.update(ALLOW_DOWNLOADS=False, ALLOW_FILE_URLS=False,
@@ -3884,12 +3600,6 @@ else:
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["--type-into"]:  # type_into_console 이 부르는 내부 명령: 위젯을 켜고 끄지 않는다
-        try:
-            ok = len(sys.argv) in (4, 5) and authorized_console_resume(int(sys.argv[2]), sys.argv[3], float(sys.argv[4]) if len(sys.argv) == 5 else 0)
-        except (ValueError, IndexError):
-            ok = False
-        sys.exit(0 if ok else 1)
     if toggle_off_if_running():
         sys.exit()
     migrate_startup()

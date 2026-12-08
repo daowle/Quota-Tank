@@ -14,6 +14,9 @@ body:not(.menu) #menu, body:not(.menu) #scrim { display: none; }
 /* 시작 창이 좁아도 링 수로 폭을 정한다. 창 폭에 따라 줄바꿈하면 잘못 측정한 크기로 고정된다. */
 #compact { padding: 10px 12px 9px; display: flex; gap: 12px; flex-wrap: wrap; width: max-content; max-width: 300px; }
 .cmp { display: grid; justify-items: center; }
+/* 간단히 보기의 Higgsfield: 바깥 고리 하나(지급 뒤 쓴 비율), 가운데는 남은 크레딧 */
+.hfc { display: grid; justify-items: center; }
+.hfc[hidden] { display: none; }
 .ring { position: relative; width: 50px; height: 50px; }
 .ring svg { width: 50px; height: 50px; transform: rotate(-90deg); overflow: visible; display: block; }
 .ring .tr { fill: none; stroke: var(--track); }
@@ -33,16 +36,38 @@ body:not(.menu) #menu, body:not(.menu) #scrim { display: none; }
 .ring .hd[hidden] { display: none; }
 .off .ring { opacity: .45; }
 
+/* 접힌 카드: 머리줄 한 줄(이름 · 사용률 · 상태). 머리줄을 누르면 펼친다 */
+.svc header[role="button"] { cursor: pointer; border-radius: 6px; }
+.svc header[role="button"]:focus-visible { outline: 2px solid var(--fg); outline-offset: 3px; }
+.svc .ms { display: none; margin-left: auto; font-size: 12px; font-weight: 600; color: var(--fg); white-space: nowrap; }
+.svc .ms small { font-weight: 500; color: var(--muted); font-size: 11px; }
+.svc .ms.hot { color: var(--crit); }
+.svc.mini { padding-top: 10px; padding-bottom: 10px; gap: 0; }
+.svc.mini > :not(header) { display: none; }
+.svc.mini .ms { display: inline; }
+.svc.mini .ms + .pill { margin-left: 0; }
+/* 펼침 표시: 동그란 자리 안의 둥근 꺾쇠. 머리줄에 마우스를 올리면 자리가 살짝 채워진다 */
+.svc .ex { flex: none; width: 20px; height: 20px; margin: -2px -4px -2px 0; border-radius: 50%; display: grid; place-items: center; color: var(--muted); }
+.svc .ex svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; transform: rotate(180deg); }
+.svc.mini .ex svg { transform: none; }
+.svc header[role="button"]:hover .ex { background: var(--track); color: var(--fg); }
+/* 간단히 보기: 고리가 다섯 개를 넘으면 작게 해서 한 줄에 */
+#compact.many { gap: 6px; }
+#compact.many .ring, #compact.many .ring svg { width: 40px; height: 40px; }
+#compact.many .ring .mid { font-size: 10px; }
+
 /* ── 자세히 보기: 애니메이션 없음 ── */
 #detail, #detail * { animation: none !important; transition: none !important; }
-#detail { position: relative; width: 300px; padding: 10px; display: grid; gap: 8px; }
+#detail { position: relative; padding: 10px; }
+/* 카드는 한 줄로: Claude → (그 한도를 쓰는) 세션 → 다른 서비스 → 크레딧. 폭 고정 */
+#dcol { width: 280px; display: grid; gap: 8px; }
 /* ── 계정 관리: 목록(순서·이름·삭제)과 추가(서비스 → 방법). 설명 문장 없이 버튼으로만 ── */
 body.menu #accounts-panel, body.accounts-open #compact, body.accounts-open #detail { display: none; }
 #accounts-panel { width: 300px; max-height: 560px; overflow-y: auto; box-sizing: border-box; padding: 6px 10px 12px; display: grid; gap: 8px; align-content: start; }
 #accounts-panel[hidden], #accounts-panel [hidden], .svc.disabled, .svc[hidden] { display: none; }  /* .svc 의 display: grid 가 hidden 을 이기지 않게 */
 /* 추가 중에는 목록 대신 추가 화면을, 로그인 기다리는 동안에는 대기 화면만 보인다 */
 #accounts-panel.adding #account-list, #accounts-panel.adding #add-open, #accounts-panel.waiting #add-box,
-#accounts-panel.adding #credit-h, #accounts-panel.adding #credit-set { display: none; }
+#accounts-panel.adding #credit-h, #accounts-panel.adding #credit-set, #accounts-panel.adding #hf-h, #accounts-panel.adding #hf-set { display: none; }
 /* 처음 실행 안내: 찾은 로그인과 켤 설정을 보여 주고 한 번에 적용한다 */
 body.welcome #compact, body.welcome #detail, body.welcome #accounts-panel { display: none; }
 #welcome { width: 300px; box-sizing: border-box; padding: 14px 10px 12px; display: grid; gap: 8px; align-content: start; }
@@ -80,6 +105,12 @@ body.welcome #compact, body.welcome #detail, body.welcome #accounts-panel { disp
 /* 자세히 보기의 API 크레딧 카드: 남은 금액이 크게, 막대는 쓴 비율 */
 .svc.credit .cname { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; letter-spacing: -.01em; }
 .svc.credit .big small { margin-left: 4px; }
+.svc.credit .big { font-size: 26px; }
+.svc.credit .cdt { font-size: 13px; color: var(--muted); }
+.svc.credit .fc .f2 { font-weight: 500; }
+.svc.credit.over .big { background: var(--crit); -webkit-background-clip: text; background-clip: text; }
+/* Higgsfield 표식: 둥근 사각형 + 흰 막대(로고가 아닌 추상 기호) */
+.svc.hf .sg::after { width: 7px; height: 2px; border-radius: 1px; background: #1d1d1f; }
 .panel-head { display: flex; align-items: center; gap: 2px; height: 40px; padding: 0 0 0 6px; }
 .panel-head strong { flex: 1; font-size: 14px; font-weight: 600; letter-spacing: -.015em; }
 #accounts-panel.adding .panel-head { padding-left: 0; }
@@ -151,14 +182,14 @@ body.welcome #compact, body.welcome #detail, body.welcome #accounts-panel { disp
 /* 이름표 = 간단히 보기 표시 토글. 끄면 이름표가 흐려지고 간단히 보기에서 그 링이 빠진다 */
 button.chip { font-family: var(--f); display: inline-flex; align-items: center; gap: 6px; padding: 0 4px 0 0; background: none; cursor: pointer; }
 button.chip .cn { overflow: hidden; text-overflow: ellipsis; }
-button.chip .sw { flex: none; position: relative; width: 14px; height: 8px; border-radius: 99px; background: var(--fill); }
-button.chip .sw::after { content: ""; position: absolute; top: 1px; left: 7px; width: 6px; height: 6px; border-radius: 50%; background: #fff; }
+button.chip .sw { flex: none; position: relative; width: 20px; height: 12px; border-radius: 99px; background: var(--fill); box-shadow: inset 0 0 0 1px #0000000d; }
+button.chip .sw::after { content: ""; position: absolute; top: 2px; left: 10px; width: 8px; height: 8px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px #0000003d; }
 button.chip:hover .sw { filter: brightness(1.12); }
 button.chip[aria-pressed="false"] { color: var(--muted); }
 button.chip[aria-pressed="false"] .sw { background: var(--line); }
-button.chip[aria-pressed="false"] .sw::after { left: 1px; }
+button.chip[aria-pressed="false"] .sw::after { left: 2px; }
 button.chip:focus-visible { outline: 2px solid var(--fg); outline-offset: 1px; }
-.svc.hid .body { opacity: .45; }
+.svc.hid { display: none; }
 .cmp.hid { display: none; }
 .pill { flex: none; margin-left: auto; font-size: 10px; font-weight: 500; border-radius: 2em; padding: 0 6px; line-height: 16px; color: var(--muted); background: var(--track); }
 .svc header { gap: 6px !important; }
@@ -186,6 +217,7 @@ button.chip:focus-visible { outline: 2px solid var(--fg); outline-offset: 1px; }
 .spark { width: 100%; height: auto; display: block; overflow: visible; }
 .spark text { font: 500 10px var(--f); fill: var(--muted); font-variant-numeric: tabular-nums; }
 .spark .grid { stroke: var(--line); stroke-width: 1; opacity: .6; }
+.spark .grid.day { opacity: .3; stroke-dasharray: 2 3; }
 .spark .pline { stroke: var(--muted); stroke-dasharray: 2 3; stroke-width: 1; opacity: .6; fill: none; }
 .spark .act { fill: none; stroke: var(--brand); stroke-width: 1.8; stroke-linejoin: round; }
 .spark .area { fill: var(--brand); opacity: .14; }
@@ -237,12 +269,61 @@ button.chip:focus-visible { outline: 2px solid var(--fg); outline-offset: 1px; }
 .addrow .t small { font-size: 10.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .addrow .chev { flex: none; color: var(--faint); width: 14px; height: 14px; stroke-width: 1.4; }
 .foot { font-size: 10.5px; color: var(--faint); padding: 0 6px 2px; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
-.foot .add { all: unset; font-size: 10.5px; line-height: 16px; color: var(--muted); cursor: pointer; }
-.foot .add:hover, .foot .add:focus-visible { color: var(--fg); }
 .foot .upd { all: unset; font-size: 10.5px; line-height: 16px; font-weight: 600; color: var(--fg); cursor: pointer; }
 .foot .upd::before { content: ""; display: inline-block; width: 5px; height: 5px; margin: 0 5px 1px 0; border-radius: 50%; background: var(--crit); vertical-align: middle; }
 .foot .upd:hover, .foot .upd:focus-visible { text-decoration: underline; }
-.foot .upd[hidden] { display: none; }
+.foot .upd[hidden], .foot .unhide[hidden] { display: none; }
+.foot .unhide { all: unset; font-size: 10.5px; line-height: 16px; color: var(--muted); cursor: pointer; margin-left: auto; }
+.foot .unhide:hover, .foot .unhide:focus-visible { color: var(--fg); }
+.addrow[hidden] { display: none; }
+/* 새 버전: 바뀐 내용과 받는 방법(실행파일 = 받는 곳 링크, 소스 = git 명령 복사) */
+.updbox { background: var(--subtle); border-radius: 12px; padding: 12px 14px; display: grid; gap: 8px; font-size: 12px; }
+.updbox[hidden] { display: none; }
+.updbox b { font-size: 12.5px; font-weight: 600; }
+.updbox .notes { margin: 0; max-height: 180px; overflow-y: auto; white-space: pre-wrap; line-height: 1.5; color: var(--muted); user-select: text; }
+.updbox code { display: block; padding: 6px 8px; border-radius: 7px; background: var(--bg); font: 11px ui-monospace, Consolas, monospace; overflow-wrap: anywhere; user-select: text; }
+.updbox .row2 { display: flex; align-items: center; gap: 8px; }
+.updbox .msg { flex: 1; font-size: 11px; color: var(--muted); }
+/* 터미널 답변: 실행 중인 Claude Code 세션. 답변 중은 채운 점, 끝나면 빈 점과 끝난 시각, 10분 안에 끝난 줄은 진하게 */
+.svc.term { gap: 7px; padding: 11px 14px 11px; }
+/* Claude 카드 아래에 붙으면 한 카드처럼: 사이 간격을 없애고 가는 선으로만 나눈다 */
+.svc.host:has(+ .svc.term.joined:not([hidden])) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; padding-bottom: 12px; }
+.svc.term.joined { margin-top: -8px; border-top-left-radius: 0; border-top-right-radius: 0; box-shadow: inset 0 1px 0 var(--line); }
+.svc.term header .cname { color: var(--muted); font-weight: 600; font-size: 11px; letter-spacing: .01em; }
+.trow .tb { flex: none; width: 56px; height: 4px; border-radius: 99px; background: var(--track); overflow: hidden; }
+.trow .tb i { display: block; height: 100%; border-radius: inherit; background: var(--claude); opacity: .85; }
+.trow .tb.low i { opacity: .35; }
+.trow.more { cursor: default; color: var(--faint); font-size: 11px; }
+.trow .tm { flex: none; font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.trow .tm.long { color: var(--warn); font-weight: 600; }
+.trow.more:hover { background: none; }
+.svc.term[hidden], .cterm[hidden] { display: none; }
+.svc.term .cname { font-size: 12px; font-weight: 600; letter-spacing: -.01em; }
+.tlist { display: grid; gap: 1px; }
+.trow { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 11.5px; line-height: 19px; }
+.trow b { flex: 1; min-width: 0; font-weight: 500; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 누르면 그 터미널 창으로 간다 */
+.trow { cursor: pointer; border-radius: 6px; margin: 0 -4px; padding: 0 4px; }
+.trow:hover { background: var(--hover); }
+.trow:focus-visible { outline: 2px solid var(--fg); outline-offset: -2px; }
+/* 이 세션이 지금 창(5시간·주간) 사용률 중 차지한 몫(추정) */
+.trow em { flex: none; min-width: 30px; text-align: right; font-style: normal; font-size: 12px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+.trow em.low { font-weight: 450; color: var(--faint); }
+.trow em.hot { color: var(--claude); font-weight: 700; }
+.svc.term .tmsg { font-size: 10.5px; color: var(--crit); }
+.svc.term .tmsg:empty { display: none; }
+.trow.busy b { color: var(--fg); }
+.td { flex: none; width: 7px; height: 7px; border-radius: 50%; box-sizing: border-box; border: 1.5px solid var(--faint); }
+.td.busy { border: 0; background: var(--claude); }
+.td.other { border: 0; background: var(--warn); }
+/* 간단히 보기: 링 아래 한 줄로 세션마다 점 하나. 답변 중인 점은 천천히 깜빡인다 */
+.cterm { flex-basis: 100%; display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; }
+.cterm .td { width: 6px; height: 6px; }
+.cterm .td.busy { animation: tpulse 1.6s ease-in-out infinite; }
+@keyframes tpulse { 50% { opacity: .3; } }
+/* 방금 끝난 세션: 점이 몇 번 크게 반짝인다(소리·알림과 같은 때) */
+.cterm .td.ping { animation: tping .9s ease-in-out 6; }
+@keyframes tping { 50% { transform: scale(1.8); box-shadow: 0 0 0 3px color-mix(in srgb, var(--fg) 35%, transparent); } }
 .toast { display: none; padding: 9px 12px; border-radius: 12px; font-size: 12px; font-weight: 500; color: var(--fg); background: var(--subtle); }
 .toast.show { display: block; }
 
@@ -285,6 +366,13 @@ button.chip:focus-visible { outline: 2px solid var(--fg); outline-offset: 1px; }
 @media (prefers-reduced-motion: reduce) { #menu { animation: none; } }
 #menu button { all: unset; display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; font-size: 13px; cursor: default; }
 #menu button:hover, #menu button:focus-visible { background: var(--hover); }
+#menu button:disabled { opacity: .45; }
+/* 알림 켜기·끄기: 한 줄의 작은 칩. 켜진 칩은 채워진다 */
+#menu .notify { display: grid; gap: 6px; padding: 4px 8px 6px; font-size: 13px; }
+#menu .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+#menu .chips button { padding: 2px 7px; border-radius: 99px; font-size: 11px; color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); }
+#menu .chips button[aria-checked="true"] { color: var(--inv); background: var(--fg); box-shadow: none; }
+#menu .chips button[aria-checked="true"]:hover { background: var(--fg); filter: brightness(1.15); }
 #menu .ck { width: 14px; height: 14px; flex: none; }
 #menu .ck path { stroke: var(--fg); stroke-width: 2.2; fill: none; stroke-linecap: round; stroke-linejoin: round; opacity: 0; }
 #menu [aria-checked="true"] .ck path { opacity: 1; }
@@ -292,10 +380,6 @@ button.chip:focus-visible { outline: 2px solid var(--fg); outline-offset: 1px; }
 #menu .danger { color: var(--crit); }
 #menu [hidden] { display: none !important; }
 #menu .seg.sm button { padding: 3px 5px; }
-#cycle-times { width: 112px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; font-size: 12px; user-select: text; }
-#remote-qr { margin: 2px auto 6px; width: 148px; height: 148px; }
-#remote-qr svg { display: block; width: 100%; height: 100%; border-radius: 6px; }
-#remote-l, #cycle-l { margin: 0; padding: 0 8px 4px 30px; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; user-select: text; }
 #menu .theme > span.shl { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #menu .theme { display: flex; align-items: center; gap: 8px; padding: 4px 8px; font-size: 13px; }
 #menu .theme > span { flex: 1; }
@@ -316,6 +400,10 @@ button.chip:focus-visible { outline: 2px solid var(--fg); outline-offset: 1px; }
       <div class="crow"><span>한 달 크레딧</span><div class="seg" role="radiogroup" aria-label="한 달 크레딧" id="credit-amount"><button type="button" role="radio" data-v="100">$100</button><button type="button" role="radio" data-v="200">$200</button></div></div>
       <div class="crow" id="credit-keyrow"><span>관리자 키</span><input id="credit-key" type="password" maxlength="256" placeholder="sk-ant-admin…" autocomplete="off" spellcheck="false" aria-label="Console 관리자 키"><button class="btn solid" type="button" id="credit-save">저장</button></div>
       <div class="crow" id="credit-saved" hidden><span>관리자 키</span><em class="ok">저장됨</em><button class="btn" type="button" id="credit-clear">지우기</button></div>
+    </div>
+    <div class="sec" id="hf-h">Higgsfield 크레딧<span>Higgsfield CLI 로그인 필요</span></div>
+    <div class="group" id="hf-set">
+      <label class="crow"><span>카드 보기</span><input id="hf-on" class="sw" type="checkbox" role="switch" aria-label="Higgsfield 크레딧 카드 보기"></label>
     </div>
     <div id="add-box" hidden>
       <div class="sec" id="found-h" hidden>이 PC에서 찾은 로그인<span id="found-n"></span></div>
@@ -344,24 +432,24 @@ button.chip:focus-visible { outline: 2px solid var(--fg); outline-offset: 1px; }
     <p id="w-msg" role="status" aria-live="polite"></p>
   </div>
   <div id="compact"></div>
-  <div id="detail">
+  <div id="detail"><div id="dcol">
     <div id="tabs" role="tablist" aria-label="서비스 탭" hidden></div>
     <div class="toast" id="toast" role="status" aria-live="polite"><span id="toast-t"></span></div>
-  </div>
+  </div></div>
   <div id="scrim" aria-hidden="true"></div>
   <div id="menu" role="menu">
-    <button data-act="refresh"><svg class="ck"></svg>지금 새로고침</button>
-    <button data-act="insights"><svg class="ck"></svg>인사이트 / 예측 보기</button>
-    <button data-act="accounts"><svg class="ck"></svg>계정 관리</button>
+    <button data-act="refresh"><svg class="ck"></svg>새로고침</button>
+    <button data-act="insights"><svg class="ck"></svg>사용 패턴</button>
+    <button data-act="accounts"><svg class="ck"></svg>계정</button>
     <hr>
-    <button data-act="compact" role="menuitemcheckbox"><svg class="ck" viewBox="0 0 16 16"><path d="M3 8.5l3 3L13 4.5"/></svg>간단히 보기 (더블클릭)</button>
+    <button data-act="compact" role="menuitemcheckbox"><svg class="ck" viewBox="0 0 16 16"><path d="M3 8.5l3 3L13 4.5"/></svg>간단히 보기</button>
     <button data-act="topmost" role="menuitemcheckbox"><svg class="ck" viewBox="0 0 16 16"><path d="M3 8.5l3 3L13 4.5"/></svg>항상 위</button>
-    <button data-act="startup" role="menuitemcheckbox"><svg class="ck" viewBox="0 0 16 16"><path d="M3 8.5l3 3L13 4.5"/></svg><span>윈도우 시작 시 실행</span></button>
+    <button data-act="startup" role="menuitemcheckbox"><svg class="ck" viewBox="0 0 16 16"><path d="M3 8.5l3 3L13 4.5"/></svg><span>시작 시 실행</span></button>
     <div class="theme"><span>테마</span><div class="seg" role="radiogroup" aria-label="테마">
       <button data-act="theme" data-v="auto" role="menuitemradio">자동</button><button data-act="theme" data-v="light" role="menuitemradio">라이트</button><button data-act="theme" data-v="dark" role="menuitemradio">다크</button>
     </div></div>
     <hr>
-    <button data-act="share" role="menuitemcheckbox"><svg class="ck" viewBox="0 0 16 16"><path d="M3 8.5l3 3L13 4.5"/></svg>공유 사용량 나눠 보기</button>
+    <button data-act="share" role="menuitemcheckbox"><svg class="ck" viewBox="0 0 16 16"><path d="M3 8.5l3 3L13 4.5"/></svg>공유 사용량 나누기</button>
     <div class="theme" data-share-only hidden><span>요금제</span><div class="seg sm" role="radiogroup" aria-label="요금제">
       <button data-act="share-plan" data-v="auto" role="menuitemradio">자동</button><button data-act="share-plan" data-v="pro" role="menuitemradio">Pro</button><button data-act="share-plan" data-v="max5" role="menuitemradio">5배</button><button data-act="share-plan" data-v="max20" role="menuitemradio">20배</button>
     </div></div>
@@ -370,14 +458,9 @@ button.chip:focus-visible { outline: 2px solid var(--fg); outline-offset: 1px; }
     </div></div>
     <button data-act="share-reset" data-share-only hidden><svg class="ck"></svg>직접 맞춘 값 지우기</button>
     <hr>
-    <button data-act="cycle" role="menuitemcheckbox"><svg class="ck" viewBox="0 0 16 16"><path d="M3 8.5l3 3L13 4.5"/></svg>사이클 예약 (Claude)</button>
-    <div class="theme" id="cycle-row" hidden><span>시작 시각</span><input id="cycle-times" type="text" maxlength="40" spellcheck="false" autocomplete="off" placeholder="08:00, 13:00" aria-label="Claude 5시간 창을 시작할 시각(4개까지)"></div>
-    <p id="cycle-l" hidden>이 Claude 계정은 5시간 한도가 없어 예약 시각에 보내지 않아요</p>
-    <button data-act="boot" role="menuitemcheckbox" title="PC 를 켜거나 깨웠을 때 Claude 토큰이 만료돼 있으면 한 마디를 보내 갱신해요. 5시간 창도 그때 시작돼요"><svg class="ck" viewBox="0 0 16 16"><path d="M3 8.5l3 3L13 4.5"/></svg>켤 때 Claude 시작</button>
-    <button data-act="remote" role="menuitemcheckbox"><svg class="ck" viewBox="0 0 16 16"><path d="M3 8.5l3 3L13 4.5"/></svg>폰에서 보기 (Tailscale)</button>
-    <p id="remote-l" hidden></p>
-    <div id="remote-qr" role="img" aria-label="폰에서 보기 주소 QR 코드" hidden></div>
-    <button data-act="remote-copy" hidden><svg class="ck"></svg><span>주소 복사</span></button>
+    <div class="notify"><span>알림</span><div class="chips" role="group" aria-label="알림">
+      <button data-act="opt" data-k="term_alert" role="menuitemcheckbox" title="터미널 답변이 끝나면 알림">답변 끝</button><button data-act="opt" data-k="term_sound" role="menuitemcheckbox" title="그때 소리도">소리</button><button data-act="opt" data-k="reset_alert" role="menuitemcheckbox" title="한도가 풀리면 알림음">리셋</button><button data-act="opt" data-k="status_check" role="menuitemcheckbox" title="서비스 장애 표시">장애</button><button data-act="opt" data-k="update_check" role="menuitemcheckbox" title="새 버전 알림">새 버전</button>
+    </div></div>
     <hr>
     <button data-act="quit" class="danger"><svg class="ck"></svg>종료</button>
   </div>
@@ -388,11 +471,14 @@ button.chip:focus-visible { outline: 2px solid var(--fg); outline-offset: 1px; }
 const PROV = { claude: 'Claude', gpt: 'Codex', gemini: 'Gemini' };  // 서비스 이름. NAMES 는 카드 이름(사용자가 바꿀 수 있다)
 const KEYS = ['claude', 'gpt', 'gemini'], NAMES = { ...PROV };
 const R5 = 28, RW = 19, C5 = 2 * Math.PI * R5, CW = 2 * Math.PI * RW;
-const body = document.body, app = $('#app'), compact = $('#compact'), detail = $('#detail');
+const body = document.body, app = $('#app'), compact = $('#compact'), detail = $('#detail'), dcol = $('#dcol');
 let api = null, S = {}, ERR = {}, STATUS = {}, cfg = { compact: true, topmost: true, startup: false, day_reset_hour: 6, theme: 'auto', gemini_enabled: false }, fetchedAt = 0;
 const UI = {}, prevActive = {};
-let listKey = '', ACCOUNTS = [], CUSTOM = {}, geminiOn = false;
+let listKey = '', ACCOUNTS = [], CUSTOM = {}, geminiOn = false, gptOn = false;
+// Codex·Gemini 는 사용자가 켠 뒤에만 카드가 있다(Claude 와 추가 계정은 늘 켜져 있다)
+const isOn = k => k === 'gemini' ? !!cfg.gemini_enabled : k === 'gpt' ? !!cfg.gpt_enabled : true;
 let CREDIT = null;  // API 크레딧(결제일을 정하지 않았으면 null)
+let HF = null;  // Higgsfield 크레딧(꺼 두었으면 null)
 let WORK = {}, canSwitch = false;  // 작업 계정: 서비스 → 그냥 실행한 claude·codex 가 쓰는 카드 키 (윈도우만)
 
 // ── build ──
@@ -408,7 +494,7 @@ function buildService(k, provider = k) {
 
   const d = document.createElement('section');
   d.className = 'svc'; d.style.setProperty('--brand', `var(--${provider})`); d.dataset.p = provider;
-  d.innerHTML = `<header><button class="chip" type="button" role="switch" aria-pressed="true"><i class="sw" aria-hidden="true"></i><span class="cn"></span></button><span class="st" hidden></span><div class="cy" title="5시간 사이클 시작 시각 (채운 점: 실제 시작, 빈 점: 다음 시작 가능)"></div><span class="pill"></span></header>
+  d.innerHTML = `<header><button class="chip" type="button" role="switch" aria-pressed="true"><i class="sw" aria-hidden="true"></i><span class="cn"></span></button><span class="st" hidden></span><span class="ms num"></span><span class="pill"></span><i class="ex" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg></i></header>
     <div class="body">
     <div class="hero"><div class="hl"><div class="big"><span class="p num"></span><small>%</small></div><span class="hi" hidden>한도 가까움</span></div><span class="cdt num" title="리셋까지 남은 시간"></span></div>
     <div class="row"><span class="l">5시간</span><div class="bar b5"><i class="gap"></i><i class="fill"></i><i class="mine"></i><i class="mk" hidden></i><span class="nl" hidden><span class="nm"></span></span><span class="nr" hidden><span class="no"></span></span><i class="pace"></i></div><span class="v"></span></div>
@@ -419,8 +505,12 @@ function buildService(k, provider = k) {
     <p class="fc"><span class="f2"></span><span class="wdetail"></span></p>
     <div class="sp"></div>
     </div><div class="err" hidden></div>`;
-  detail.append(d);
-  $('.chip', d).addEventListener('click', () => toggleCompact(k));
+  dcol.append(d);
+  $('.chip', d).addEventListener('click', e => { e.stopPropagation(); toggleCompact(k); });
+  // 이름표 밖의 머리줄을 누르면 카드를 펼치거나 접는다
+  const hd = $('header', d); hd.tabIndex = 0; hd.setAttribute('role', 'button');
+  hd.addEventListener('click', () => toggleOpen(k));
+  hd.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleOpen(k); } });
 
   const u = UI[k] = { c, d, provider, fill5: 0, pace: null };
   u.s5 = new Spring(0, x => { $('.v5', c).style.strokeDashoffset = C5 * (1 - clamp(x, 0, 101) / 100); });
@@ -431,8 +521,28 @@ KEYS.forEach(k => buildService(k));
 const addRow = document.createElement('button'); addRow.type = 'button'; addRow.className = 'addrow'; addRow.setAttribute('aria-controls', 'accounts-panel');
 addRow.innerHTML = '<span class="plus"><svg viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></svg></span><span class="t"><b>계정 추가</b><small>Claude · Codex · Gemini</small></span><svg class="chev" viewBox="0 0 16 16"><path d="M6 3.5L10.5 8 6 12.5"/></svg>';
 const foot = document.createElement('div'); foot.className = 'foot';
-foot.innerHTML = '<span class="ft" title="마지막 업데이트"></span><button class="upd" type="button" hidden title="받는 곳(GitHub 릴리스)을 브라우저로 열어요"></button><button class="add" type="button" aria-controls="accounts-panel" aria-expanded="false">계정 관리</button>';
-$('.upd', foot).addEventListener('click', () => api && api.open_update());
+foot.innerHTML = '<span class="ft" title="마지막 업데이트"></span><button class="upd" type="button" hidden title="바뀐 내용과 받는 방법 보기" aria-controls="updbox"></button><button class="unhide" type="button" hidden></button>';
+const updBox = document.createElement('section'); updBox.className = 'updbox'; updBox.id = 'updbox'; updBox.hidden = true;
+updBox.innerHTML = '<b></b><p class="notes"></p><code hidden></code><div class="row2"><span class="msg"></span><button class="btn solid" type="button"></button></div>';
+let UPD = null;  // {version, notes, cmd, url}
+$('.upd', foot).addEventListener('click', () => { updBox.hidden = !updBox.hidden; $('.msg', updBox).textContent = ''; renderUpdate(); });
+$('.btn', updBox).addEventListener('click', async () => {
+  if (!UPD) return;
+  const msg = $('.msg', updBox), text = UPD.cmd || UPD.url;
+  if (!UPD.cmd && api) api.open_update();  // 실행파일: 받는 곳을 연다
+  let copied = false;
+  try { await navigator.clipboard.writeText(text); copied = true; } catch {}
+  msg.textContent = UPD.cmd ? (copied ? '복사했어요 · 터미널에 붙여 넣어 실행한 뒤 위젯을 다시 켜세요' : '복사하지 못했어요 · 위 명령을 직접 입력하세요')
+    : (copied ? '받는 곳을 열고 링크도 복사했어요' : '받는 곳을 열었어요');
+});
+// 새 버전 상자: 바뀐 내용(릴리스에 쓴 글)과, 소스로 실행 중이면 업데이트 명령 · 실행파일이면 받는 곳
+function renderUpdate() {
+  if (!UPD) { updBox.hidden = true; return; }
+  $('b', updBox).textContent = `새 버전 ${UPD.version}`;
+  $('.notes', updBox).textContent = UPD.notes || '바뀐 내용은 받는 곳(GitHub 릴리스)에서 볼 수 있어요';
+  const code = $('code', updBox); code.hidden = !UPD.cmd; code.textContent = UPD.cmd || '';
+  $('.btn', updBox).textContent = UPD.cmd ? '명령 복사' : '받는 곳 열기';
+}
 // API 크레딧(Max·Ultra 월간 크레딧): 결제일을 정하면 보인다. 큰 글자는 남은 금액, 막대는 이번 주기에 쓴 비율
 const creditCard = document.createElement('section'); creditCard.className = 'svc credit'; creditCard.hidden = true;
 creditCard.dataset.p = 'claude'; creditCard.style.setProperty('--brand', 'var(--claude)');
@@ -440,17 +550,34 @@ creditCard.innerHTML = `<header><span class="cname"><i class="sg"></i>API 크레
   <div class="hero"><div class="hl"><div class="big"><span class="cv num"></span><small></small></div><span class="hi" hidden>곧 사라짐</span></div><span class="cdt num"></span></div>
   <div class="row cbar"><span class="l">사용</span><div class="bar"><i class="fill"></i></div><span class="v num"></span></div>
   <p class="fc"><span class="f2"></span><span class="wdetail"></span></p><div class="err" hidden></div>`;
-detail.append(creditCard, addRow, foot);
+// Higgsfield 크레딧: 계정 관리에서 켜면 보인다. 큰 글자는 남은 크레딧, 막대는 지난 구독 지급 뒤 쓴 비율
+const hfCard = document.createElement('section'); hfCard.className = 'svc credit hf'; hfCard.hidden = true;
+hfCard.dataset.p = 'hf'; hfCard.style.setProperty('--brand', 'var(--hf)');
+hfCard.innerHTML = `<header><span class="cname"><i class="sg"></i>Higgsfield</span><span class="pill"></span></header>
+  <div class="hero"><div class="hl"><div class="big"><span class="cv num"></span><small>크레딧</small></div><span class="hi" hidden>곧 바닥</span></div><span class="cdt num"></span></div>
+  <div class="row cbar"><span class="l">사용</span><div class="bar"><i class="fill"></i></div><span class="v num"></span></div>
+  <p class="fc"><span class="f2"></span><span class="wdetail"></span></p><div class="err" hidden></div>`;
+// 터미널 답변: 실행 중인 Claude Code 세션의 답변 상태. 세션이 없거나 트레이 메뉴에서 끄면 숨는다
+const termCard = document.createElement('section'); termCard.className = 'svc term'; termCard.hidden = true;
+termCard.innerHTML = '<header><span class="cname">세션</span><span class="pill"></span></header><div class="tlist"></div><div class="tmsg"></div>';
+const termStrip = document.createElement('div'); termStrip.className = 'cterm'; termStrip.hidden = true;
+const hfRing = document.createElement('div'); hfRing.className = 'hfc'; hfRing.hidden = true;
+hfRing.dataset.p = 'hf'; hfRing.style.setProperty('--brand', 'var(--hf)');
+hfRing.innerHTML = `<div class="ring"><svg viewBox="0 0 64 64"><circle class="tr" cx="32" cy="32" r="${R5}" stroke-width="6"/>
+  <circle class="v5" cx="32" cy="32" r="${R5}" stroke-dasharray="${C5}" stroke-dashoffset="${C5}"/></svg>
+  <i class="hd" title="이 속도면 지급 전에 바닥나요" hidden></i><div class="mid"><span class="p"></span></div></div>`;
+compact.append(hfRing, termStrip);
+dcol.append(creditCard, hfCard, addRow, updBox, foot); placeTerm();
 
 // ── 탭: 자세히 보기는 카드 두 개씩 ──
 // 순서는 계정 관리에서 정한 대로(기본: Claude·Codex → Gemini → 추가 계정은 연결한 순서). 사용률로 순서를 바꾸면 카드가 탭 사이를 옮겨 다녀 헷갈린다.
 // 대신 다른 탭의 카드가 한도 가까이(85%↑)·오류·장애면 그 탭에 빨간 점을 띄운다.
-const PER_TAB = 2, tabs = $('#tabs');
+const PER_TAB = 99, tabs = $('#tabs');  // 탭은 쓰지 않는다: 카드는 한 열에 모두, 접힌 카드는 한 줄
 let page = 0, tabsKey = '';
 try { page = Math.max(0, parseInt(localStorage.getItem('aiw.tab'), 10) || 0); } catch {}
 function pages() {
   const out = [];
-  const enabled = KEYS.filter(k => k !== 'gemini' || cfg.gemini_enabled);
+  const enabled = KEYS.filter(isOn);
   for (let i = 0; i < enabled.length; i += PER_TAB) out.push(enabled.slice(i, i + PER_TAB));
   return out;
 }
@@ -504,36 +631,80 @@ tabs.addEventListener('keydown', e => {
 tabs.addEventListener('wheel', e => { e.preventDefault(); setPage(page + Math.sign(e.deltaY || e.deltaX)); }, { passive: false });
 buildTabs();
 
+// ── 펼친 카드: 처음엔 맨 앞 카드 하나. 계정이 늘어도 나머지는 한 줄(이름 · 사용률)이라 한 화면에서 비교한다 ──
+// 접힘 상태는 카드마다 기억한다. 처음엔 맨 앞 서비스 카드와 크레딧·세션 칸이 펼쳐져 있다
+let FOLD = {};
+try { const v = JSON.parse(localStorage.getItem('aiw.fold')); if (v && typeof v === 'object' && !Array.isArray(v)) FOLD = v; } catch {}
+const EXTRA = { credit: creditCard, hf: hfCard, term: termCard };
+function shownKeys() { const hidden = new Set(cfg.compact_hidden || []); return orderedKeys().filter(k => isOn(k) && !hidden.has(k) && UI[k]); }
+function orderedKeys() { return [...dcol.children].map(el => KEYS.find(k => UI[k] && UI[k].d === el)).filter(Boolean); }
+function isMini(k) { return typeof FOLD[k] === 'boolean' ? FOLD[k] : UI[k] ? shownKeys()[0] !== k : false; }
+function toggleOpen(k) {
+  FOLD[k] = !isMini(k);
+  try { localStorage.setItem('aiw.fold', JSON.stringify(FOLD)); } catch {}
+  applyOpen();
+}
+function foldable(k, el) {  // 크레딧·세션 칸도 서비스 카드처럼 머리줄로 접는다
+  const hd = $('header', el); if (!hd || hd.tabIndex === 0) return;
+  hd.tabIndex = 0; hd.setAttribute('role', 'button');
+  if (!$('.ms', hd)) { const ms = document.createElement('span'); ms.className = 'ms num'; const pill = $('.pill', hd); pill ? pill.before(ms) : hd.append(ms); }
+  const ex = document.createElement('i'); ex.className = 'ex'; ex.setAttribute('aria-hidden', 'true'); ex.innerHTML = '<svg viewBox="0 0 16 16"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg>'; hd.append(ex);
+  hd.addEventListener('click', () => toggleOpen(k));
+  hd.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleOpen(k); } });
+}
+for (const [k, el] of Object.entries(EXTRA)) foldable(k, el);
+function applyOpen() {
+  for (const k of [...KEYS, ...Object.keys(EXTRA)]) {
+    const el = UI[k] ? UI[k].d : EXTRA[k], mini = isMini(k), hd = $('header', el);
+    el.classList.toggle('mini', mini);
+    hd.setAttribute('aria-expanded', String(!mini));
+    hd.title = mini ? '눌러서 펼치기' : '눌러서 접기';
+  }
+  // 접힌 크레딧 카드의 한 줄 요약: 큰 글자 그대로
+  for (const el of [creditCard, hfCard]) {
+    const ms = $('header .ms', el);
+    ms.textContent = `${$('.cv', el).textContent} ${$('.big small', el).textContent}`.trim();
+    ms.classList.toggle('hot', el === creditCard ? el.classList.contains('over') : !$('.hi', el).hidden);
+  }
+  placeTerm();
+}
+
 // 간단히 보기에 보일 서비스. 마지막 하나는 끌 수 없다.
 function toggleCompact(k) {
   const hidden = new Set(cfg.compact_hidden || []);
   if (hidden.has(k)) hidden.delete(k);
-  else if (KEYS.filter(x => !hidden.has(x) && (x !== 'gemini' || cfg.gemini_enabled)).length > 1) hidden.add(k);
+  else if (KEYS.filter(x => !hidden.has(x) && isOn(x)).length > 1) hidden.add(k);
   cfg.compact_hidden = [...hidden];
   applyHidden(); api && api.set_compact_hidden(cfg.compact_hidden);
 }
 function applyHidden() {
   const hidden = new Set(cfg.compact_hidden || []);
+  // 숨긴 카드는 바닥 줄에 이름만 남겨 다시 켤 수 있게 한다
+  const off = KEYS.filter(k => hidden.has(k) && UI[k] && isOn(k)), ub = $('.unhide', foot);
+  ub.hidden = !off.length;
+  ub.textContent = off.length === 1 ? `${NAMES[off[0]]} 숨김 · 보이기` : `숨긴 카드 ${off.length}개 · 보이기`;
+  ub.title = off.map(k => NAMES[k]).join(', ');
   for (const k of KEYS) {
     const off = hidden.has(k), chip = $('.chip', UI[k].d);
-    const disabled = k === 'gemini' && !cfg.gemini_enabled;
+    const disabled = !isOn(k);
     UI[k].c.classList.toggle('hid', off || disabled); UI[k].d.classList.toggle('hid', off);
     UI[k].d.classList.toggle('disabled', disabled);
     chip.setAttribute('aria-pressed', String(!off)); chip.setAttribute('aria-checked', String(!off));
-    chip.title = `${NAMES[k]} · 간단히 보기에 ${off ? '숨김 — 눌러서 보이기' : '표시 — 눌러서 숨기기'}`;
+    chip.title = `${NAMES[k]} · ${off ? '숨김 — 눌러서 보이기' : '표시 — 눌러서 숨기기(아래 줄에서 다시 켤 수 있어요)'}`;
   }
   buildTabs();
+  if (typeof placeTerm === 'function' && termCard) placeTerm();
 }
 applyHidden();
 
 // 카드 순서·계정 목록을 서버 상태에 맞춘다. 꺼 둔 Gemini 카드는 맨 뒤에 숨겨 둔다.
 function syncAccounts(st) {
-  const accounts = st.accounts || [], gemini = !!(st.cfg && st.cfg.gemini_enabled);
+  const accounts = st.accounts || [], gemini = !!(st.cfg && st.cfg.gemini_enabled), gpt = !!(st.cfg && st.cfg.gpt_enabled);
   const known = new Set(['claude', 'gpt', 'gemini', ...accounts.map(a => a.id)]);
   const order = [...new Set([...(st.order || []).filter(k => known.has(k)), ...known])];
-  const key = JSON.stringify([accounts, order, gemini, st.names, st.work]);
+  const key = JSON.stringify([accounts, order, gemini, gpt, st.names, st.work]);
   if (key === listKey) return;
-  listKey = key; ACCOUNTS = accounts; CUSTOM = st.names || {}; geminiOn = gemini;
+  listKey = key; ACCOUNTS = accounts; CUSTOM = st.names || {}; geminiOn = gemini; gptOn = gpt;
   WORK = st.work || {}; canSwitch = !(st.cfg && st.cfg.mac);
   for (const k in PROV) NAMES[k] = CUSTOM[k] || PROV[k];
   for (const k of KEYS) {
@@ -545,8 +716,9 @@ function syncAccounts(st) {
     if (!UI[a.id]) buildService(a.id, a.provider);
   }
   KEYS.splice(0, KEYS.length, ...order);
-  for (const k of KEYS) { compact.append(UI[k].c); detail.append(UI[k].d); }
-  detail.append(creditCard, addRow, foot);
+  for (const k of KEYS) { compact.append(UI[k].c); dcol.append(UI[k].d); }
+  compact.append(hfRing, termStrip);
+  dcol.append(creditCard, hfCard, addRow, updBox, foot); placeTerm();
   renderList(); syncProviders(); buildTabs();
   if (api) loadLoginOptions();  // 계정이 바뀌면 '이 PC에서 찾은 로그인' 수도 다시 센다
 }
@@ -563,7 +735,7 @@ const pick = (on, name) => `<button class="btn pick" type="button" data-act="wor
 let editing = '', confirming = '', busy = false;
 const say = (text, ok) => { const m = $('#account-message'); m.textContent = text || ''; m.classList.toggle('ok', !!ok); };
 function renderList() {
-  const rows = KEYS.filter(k => k !== 'gemini' || geminiOn);
+  const rows = KEYS.filter(k => k === 'gemini' ? geminiOn : k === 'gpt' ? gptOn : true);
   $('#account-list').replaceChildren(...rows.map((k, i) => {
     const a = ACCOUNTS.find(x => x.id === k), provider = a ? a.provider : k;
     const name = a ? a.name : NAMES[k];
@@ -614,7 +786,7 @@ async function listAct(id, act) {
     const name = $('#account-list input').value;
     if (await run(() => api.rename_account(id, name))) { editing = ''; renderList(); focusAct(id, 'edit'); }
   } else if (act === 'remove') {
-    if (await run(() => id === 'gemini' ? api.set_gemini_enabled(false) : api.remove_account(id))) { confirming = ''; renderList(); loadLoginOptions(); }
+    if (await run(() => id === 'gemini' ? api.set_gemini_enabled(false) : id === 'gpt' ? api.set_gpt_enabled(false) : api.remove_account(id))) { confirming = ''; renderList(); loadLoginOptions(); }
   } else if (act === 'work') {
     let msg = '';
     if (await run(async () => { const r = await api.switch_account(id); msg = r && r.msg; return r; })) { say(msg, true); focusAct(id, 'work'); }
@@ -671,6 +843,7 @@ function renderFound() {
   $('#found').hidden = $('#found-h').hidden = !found.length;
   $('#found-n').textContent = found.length ? `${found.length}개` : '';
   $('small', addRow).textContent = found.length ? `이 PC에서 찾은 로그인 ${found.length}개` : 'Claude · Codex · Gemini';
+  addRow.hidden = !found.length;  // 평소엔 바닥 줄의 '계정 관리'로 충분하다
 }
 // 브라우저 로그인이 안 됐을 때만 보이는 다른 방법
 function renderWays() {
@@ -719,6 +892,7 @@ $('#provs').addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b || b.disabled || !api || busy) return;
   const k = b.dataset.k;
   if (k === 'gemini') { if (await run(() => api.set_gemini_enabled(true))) setAddOpen(false); return; }
+  if (k === 'gpt' && !gptOn) { if (await run(() => api.set_gpt_enabled(true))) { setAddOpen(false); say('Codex 를 켰어요', true); } return; }  // 먼저 이 PC 의 기본 로그인 카드를 켠다
   prov = k; fallback = false; renderWays();
   if (!await run(() => api.start_login(k, ''))) showFallback(k);
 });
@@ -748,13 +922,15 @@ $('#login-cancel').addEventListener('click', async () => { await api.cancel_logi
 
 function setAccountsOpen(open, adding = false) {
   body.classList.toggle('accounts-open', open); $('#accounts-panel').hidden = !open;
-  $('.foot .add').setAttribute('aria-expanded', String(open));
   addRow.setAttribute('aria-expanded', String(open));
   editing = confirming = ''; loginState = ''; renderList(); setAddOpen(open && adding);
   if (open && api) loadLoginOptions();
 }
-$('.foot .add').addEventListener('click', () => setAccountsOpen(true));
 addRow.addEventListener('click', () => setAccountsOpen(true, true));
+$('.unhide', foot).addEventListener('click', () => {  // 숨긴 카드를 모두 다시 보인다
+  cfg.compact_hidden = [];
+  applyHidden(); api && api.set_compact_hidden([]);
+});
 
 // ── API 크레딧 ──
 // 카드: 남은 금액(관리자 키가 없으면 한 달 크레딧)·사라지는 날까지 남은 날·쓴 비율. 3일 안에 사라지고 5달러 이상 남았으면 '곧 사라짐'
@@ -764,10 +940,11 @@ function renderCredit(t) {
   creditCard.hidden = !c;
   if (!c) return;
   const days = Math.max(0, (c.end - t) / 86400), known = c.spent != null;
-  const rest = known ? Math.max(0, c.amount - c.spent) : c.amount;
+  const rest = known ? Math.max(0, c.amount - c.spent) : c.amount, over = known && c.spent > c.amount;
   const end = new Date(c.end * 1000);
-  $('.cv', creditCard).textContent = money(rest);
-  $('.big small', creditCard).textContent = known ? '남음' : '/ 달';
+  creditCard.classList.toggle('over', over);
+  $('.cv', creditCard).textContent = money(over ? c.spent - c.amount : rest);
+  $('.big small', creditCard).textContent = over ? '넘게 씀' : known ? '남음' : '/ 달';
   $('.cdt', creditCard).textContent = days >= 1 ? `${Math.floor(days)}일 남음` : `${Math.max(1, Math.ceil(days * 24))}시간 남음`;
   $('.cdt', creditCard).title = '이번 주기 크레딧이 사라질 때까지';
   $('.hi', creditCard).hidden = !(days <= 3 && rest >= 5);
@@ -778,12 +955,67 @@ function renderCredit(t) {
   }
   $('.pill', creditCard).textContent = c.amount >= 200 ? 'Ultra' : 'Max';
   const f2 = $('.f2', creditCard), wd = $('.wdetail', creditCard);
-  f2.textContent = `${end.getMonth() + 1}월 ${end.getDate()}일 0시에 남은 크레딧이 사라져요`;
+  f2.textContent = over ? `${end.getMonth() + 1}/${end.getDate()} 새 크레딧` : `${end.getMonth() + 1}/${end.getDate()}에 남은 크레딧 소멸`;
   wd.textContent = !c.has_key ? '관리자 키를 넣으면 쓴 금액이 보여요 · 계정 관리 → API 크레딧'
-    : known && days > 0 && rest > 0 ? `하루 ${money(rest / Math.max(days, 1))}씩 쓰면 다 써요${c.observed_at ? ` · ${hm(c.observed_at)} 확인` : ''}` : '';
-  wd.hidden = !wd.textContent;
+    : known && days > 0 && rest > 0 ? `하루 ${money(rest / Math.max(days, 1))}씩 쓰면 다 써요` : '';
+  creditCard.title = c.observed_at ? `API 크레딧 · ${hm(c.observed_at)} 확인` : 'API 크레딧';
+  f2.title = wd.textContent; wd.textContent = ''; wd.hidden = true;
   const eb = $('.err', creditCard); eb.textContent = c.err || ''; eb.hidden = !c.err;
 }
+// ── Higgsfield 크레딧 ──
+// 카드: 남은 크레딧 · 다음 구독 지급까지(지난 지급 + 1개월, 추정) · 지급 뒤 쓴 비율 · 최근 7일 속도로 본 바닥나는 날
+const credits = n => Math.round(n).toLocaleString('ko-KR');
+const short = n => Math.abs(n) >= 10000 ? Math.round(n / 1000) + 'k' : Math.abs(n) >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, '') + 'k' : String(Math.round(n));
+function renderHf(t) {
+  const h = HF;
+  hfCard.hidden = hfRing.hidden = !h;
+  if (!h) return;
+  const known = h.credits != null, days = h.next_grant ? Math.max(0, (h.next_grant - t) / 86400) : null;
+  const rate = h.week != null && h.week > 0 ? h.week / 7 : null;  // 하루 순사용량(최근 7일)
+  $('.cv', hfCard).textContent = known ? credits(h.credits) : '–';
+  $('.pill', hfCard).textContent = h.plan ? h.plan[0].toUpperCase() + h.plan.slice(1) : '';
+  const cdt = $('.cdt', hfCard);
+  // 오른쪽: 다음 지급일(지난 지급일 + 한 달). 남은 날수는 마우스를 올리면
+  const md = tt => { const d = new Date(tt * 1000); return `${d.getMonth() + 1}/${d.getDate()}`; };
+  cdt.textContent = h.next_grant ? `${md(h.next_grant)} 지급` : '';
+  cdt.title = days == null ? '' : `다음 구독 크레딧 지급까지 ${days >= 1 ? Math.floor(days) + '일' : Math.max(1, Math.ceil(days * 24)) + '시간'}`;
+  const out = known && rate && days != null && h.credits / rate < days;  // 이 속도면 지급 전에 바닥
+  $('.hi', hfCard).hidden = !out;
+  const bar = h.grant && h.used != null;
+  $('.cbar', hfCard).hidden = !bar;
+  if (bar) {
+    $('.cbar .fill', hfCard).style.width = clamp(h.used / h.grant * 100, 0, 100) + '%';
+    $('.cbar .v', hfCard).textContent = `${credits(Math.max(0, h.used))} / ${credits(h.grant)}`;
+  }
+  // 아래 줄: 지금 속도로 지급일까지 버티는지 하나만
+  const f2 = $('.f2', hfCard), wd = $('.wdetail', hfCard);
+  wd.textContent = ''; wd.hidden = true;
+  f2.className = 'f2' + (out ? ' warn' : '');
+  if (!known) f2.textContent = '';
+  else if (out) f2.textContent = `이 속도면 ${md(t + h.credits / rate * 86400)}에 바닥나요`;
+  else if (rate && days != null) f2.textContent = `지급일에 ${credits(Math.max(0, h.credits - rate * days))} 남아요`;
+  else if (!h.next_grant) f2.textContent = '구독 크레딧 지급 기록을 찾지 못했어요';
+  else f2.textContent = h.week === 0 ? '최근 7일 사용 없음' : '';
+  f2.title = rate ? `최근 7일 하루 ${credits(rate)}씩 쓴 속도 기준` : '';
+  hfCard.title = h.observed_at ? `Higgsfield · ${hm(h.observed_at)} 확인` : 'Higgsfield';
+  const eb = $('.err', hfCard); eb.textContent = h.err || ''; eb.hidden = !h.err;
+  // 간단히 보기: 고리는 지급 뒤 쓴 비율(모르면 비움), 가운데는 남은 크레딧. 오류면 흐리게
+  $('.p', hfRing).textContent = known ? short(h.credits) : '–';
+  $('.v5', hfRing).style.strokeDashoffset = C5 * (1 - (bar ? clamp(h.used / h.grant, 0, 1) : 0));
+  $('.hd', hfRing).hidden = !out;
+  hfRing.classList.toggle('off', !known || !!h.err);
+  hfRing.title = known ? `Higgsfield ${credits(h.credits)} 크레딧${days != null ? ` · 지급 ${Math.ceil(days)}일 남음` : ''}${h.err ? ` · ${h.err}` : ''}` : (h.err || 'Higgsfield');
+}
+$('#hf-on').addEventListener('change', async e => {
+  const on = e.target.checked;
+  try {
+    const r = await api.set_hf_enabled(on);
+    if (r && r.error) { say(r.error); e.target.checked = !on; return; }
+    cfg.hf_enabled = on; HF = r || null;
+    say(on ? 'Higgsfield 크레딧을 곧 불러와요' : 'Higgsfield 카드를 껐어요', true);
+  } catch { say('다시 시도하세요'); e.target.checked = !on; }
+  renderHf(Date.now() / 1000);
+});
 // 설정 칸: 서버 값으로 맞춘다(입력 중인 칸은 건드리지 않는다)
 function syncCreditForm() {
   const day = $('#credit-day'), amount = cfg.credit_amount || 100;
@@ -831,8 +1063,37 @@ function placeGap(u) {
   g.style.left = a + '%'; g.style.width = (b - a) + '%';
 }
 
+function sparkWeek(host, s, v, t) {
+  if (!v.wok || !Array.isArray(s.whist)) { host.innerHTML = ''; return; }
+  const W = 300, H = 72, T = 12, B = 16, ws = s.rw - WEEK;
+  const x = tt => clamp((tt - ws) / WEEK, 0, 1) * W, y = u => T + (1 - clamp(u, 0, 100) / 100) * (H - T - B);
+  const pts = s.whist.filter(p => p[0] >= ws && p[0] <= t).map(p => ({ t: p[0], u: p[1] }));
+  if (!pts.length) pts.push({ t: Math.max(ws, t - 60), u: v.uw });
+  if (pts[pts.length - 1].t < t) pts.push({ t, u: v.uw });
+  const line = pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.t).toFixed(1)},${y(p.u).toFixed(1)}`).join('');
+  const area = line + `L${x(t).toFixed(1)},${y(0)}L${x(pts[0].t).toFixed(1)},${y(0)}Z`;
+  // 예상선: 이번 주 평균 속도로 리셋까지(첫 12시간은 긋지 않는다)
+  const el = t - ws;
+  let proj = '', mark = '';
+  if (el > 43200 && v.uw > 0) {
+    const rate = v.uw / el, eta = t + (100 - v.uw) / rate, out = eta < s.rw;
+    const tEnd = out ? eta : s.rw, uEnd = Math.min(100, v.uw + rate * (tEnd - t));
+    proj = `<path class="proj" d="M${x(t)},${y(v.uw)}L${x(tEnd)},${y(uEnd)}"/>`;
+    mark = out ? `<circle class="eta" cx="${x(eta)}" cy="${y(100)}" r="3.5"/>` : `<text x="${W}" y="${y(uEnd) - 5}" text-anchor="end">${Math.round(uEnd)}%</text>`;
+  }
+  // 하루 눈금
+  let days = '';
+  for (let d = 1; d < 7; d++) days += `<line class="grid day" x1="${(d / 7 * W).toFixed(1)}" x2="${(d / 7 * W).toFixed(1)}" y1="${y(100)}" y2="${y(0)}"/>`;
+  const md = tt => { const d = new Date(tt * 1000); return `${d.getMonth() + 1}/${d.getDate()}`; };
+  host.innerHTML = `<svg class="spark" viewBox="0 0 ${W} ${H}" role="img" aria-label="이번 주 주간 사용 곡선과 예상선">
+    <line class="grid" x1="0" x2="${W}" y1="${y(100)}" y2="${y(100)}"/><line class="grid" x1="0" x2="${W}" y1="${y(50)}" y2="${y(50)}"/><line class="grid" x1="0" x2="${W}" y1="${y(0)}" y2="${y(0)}"/>${days}
+    <path class="pline" d="M0,${y(0)}L${W},${y(100)}"/><path class="area" d="${area}"/><path class="act" d="${line}"/>${proj}${mark}
+    <circle class="end" cx="${x(t)}" cy="${y(v.uw)}" r="3.5"/>
+    <text x="0" y="${H - 2}">${md(ws)}</text><text x="${W}" y="${H - 2}" text-anchor="end">${md(s.rw)} 리셋</text></svg>`;
+}
 function spark(k, s, v, t, f, animate) {
   const host = $('.sp', UI[k].d);
+  if (s.has5 === false) { sparkWeek(host, s, v, t); return; }
   if (!v.active) { host.innerHTML = ''; return; }
   const W = 300, H = 72, T = 12, B = 16, ws = s.r5 - H5;
   const x = tt => clamp((tt - ws) / H5, 0, 1) * W, y = u => T + (1 - clamp(u, 0, 100) / 100) * (H - T - B);
@@ -875,26 +1136,6 @@ function spark(k, s, v, t, f, animate) {
     <text x="0" y="${H - 2}">${hm(ws)}</text><text x="${W}" y="${H - 2}" text-anchor="end">${hm(s.r5)}</text></svg>`;
 }
 
-// 오늘 실제로 시작한 사이클(채운 점)과, 이어서 시작할 수 있는 시각(빈 점)
-function cycles(k, s, v, t) {
-  const cur = v.active ? s.r5 - H5 : null;
-  const done = [...(s.starts || [])];
-  if (cur != null && !done.some(a => Math.abs(a - cur) < 900)) done.push(cur);
-  done.sort((a, b) => a - b);
-  // 하루 기준 시각(day_reset_hour)까지 시작할 수 있는 사이클. 기준을 넘더라도 다음 두 개는 늘 보여 준다
-  const end = dayEnd(t, cfg.day_reset_hour), next = planCycles(t, s.r5, v.active, cfg.day_reset_hour);
-  while (next.length < 2) next.push(next.length ? next[next.length - 1] + H5 : v.active ? s.r5 : t);
-  const shown = done.slice(-1);
-  const pts = [
-    ...shown.map(a => ({ lbl: hm(a), on: true, cur: cur != null && Math.abs(a - cur) < 900 })),
-    ...next.slice(0, 2).map((a, i) => ({ lbl: !v.active && i === 0 ? '지금' : hm(a), late: a >= end })),
-  ];
-  // 점 사이 선: 진행 중인 사이클 구간은 지난 시간만큼 채운다
-  $('.cy', UI[k].d).innerHTML = pts.map((p, i) =>
-    (i ? `<span class="ln${pts[i - 1].cur ? ' cur' : ''}"></span>` : '') +
-    `<span class="pt${p.on ? ' on' : ''}${p.cur ? ' cur' : ''}${p.late ? ' late' : ''}"${p.late ? ' title="하루 기준 시각 이후"' : ''}><i></i><b>${p.lbl}</b></span>`).join('');
-  const ln = $('.cy .ln.cur', UI[k].d); if (ln) ln.style.setProperty('--p', (v.el5 * 100).toFixed(1) + '%');
-}
 
 // 장애 배지: 계정 카드는 그 서비스(provider)의 상태를 따른다
 // 머리 줄이 좁아 배지는 두 글자로, 자세한 상태는 마우스를 올리면 보인다
@@ -964,6 +1205,85 @@ function celebrate(k) {
   const c = UI[k].c; c.classList.remove('flash'); void c.offsetWidth; c.classList.add('flash');
 }
 
+const TERM_PING = 8;     // 알린 뒤 이 시간(초) 동안 간단히 보기의 점이 반짝인다
+let TERMS = [], termKey = '';
+// 터미널 줄을 누르면(Enter 도) 그 세션의 터미널 창을 앞으로 가져온다
+async function focusTerm(row) {
+  if (!row || !api) return;
+  const msg = $('.tmsg', termCard);
+  try {
+    const r = await api.focus_terminal(row.dataset.id);
+    msg.textContent = r && r.error ? r.error : '';
+  } catch { msg.textContent = '다시 시도하세요'; }
+  clearTimeout(focusTerm.timer); focusTerm.timer = setTimeout(() => { msg.textContent = ''; }, 4000);
+}
+$('.tlist', termCard).addEventListener('click', e => focusTerm(e.target.closest('.trow')));
+$('.tlist', termCard).addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); focusTerm(e.target.closest('.trow')); } });
+// 세션은 기본 Claude 카드 바로 아래에 붙인다(그 한도를 나눠 쓰는 세션이므로). Claude 카드가 꺼져 있으면 맨 위에 따로 둔다
+const TERM_ROWS = 5;
+function placeTerm() {
+  // Claude 카드 바로 아래에 둔다. 펼쳐져 있으면 한 카드처럼 붙이고, 접혀 있으면 떨어뜨린다
+  const host = UI.claude && UI.claude.d, shown = host && host.isConnected && !host.classList.contains('hid');
+  const joined = !!shown && !host.classList.contains('mini');
+  for (const k of KEYS) UI[k] && UI[k].d.classList.toggle('host', joined && UI[k].d === host);
+  if (shown) { if (host.nextElementSibling !== termCard) host.after(termCard); }
+  else if (dcol.firstElementChild !== termCard) dcol.prepend(termCard);
+  termCard.classList.toggle('joined', joined);
+}
+const TERM_LONG = 15;  // 이 시간(분) 넘게 답하는 세션은 걸린 시간을 보인다
+function renderTerms(t) {
+  // 줄에는 점·이름·사용량 몫만. 답변 상태는 점으로, 걸린 시간·끝난 시각은 줄에 마우스를 올리면 보인다
+  const label = x => x.state === 'busy' ? (x.since && t - x.since >= 60 ? `답변 중 · ${Math.floor((t - x.since) / 60)}분` : '답변 중')
+    : x.state === 'idle' ? (x.since ? `${hm(x.since)} 끝남` : '끝남') : '확인 필요';
+  const pctOf = x => x.use ? x.use.pct : -1;
+  const rows = TERMS.map(x => ({ ...x, text: label(x), ping: x.state === 'idle' && x.done > 0 && t - x.done < TERM_PING }))
+    .sort((a, b) => pctOf(b) - pctOf(a) || a.name.localeCompare(b.name));  // 한도를 많이 쓰는 세션이 위로
+  const longMin = x => x.state === 'busy' && x.since ? Math.floor((t - x.since) / 60) : 0;
+  const key = JSON.stringify([rows.map(x => [x.id, x.name, x.folder, x.state, x.text, x.ping, x.use, x.task, longMin(x) >= TERM_LONG ? longMin(x) : 0])]);
+  if (key === termKey) return;  // 바뀔 때만 다시 그린다(깜빡이는 점이 1초마다 처음부터 다시 돌지 않게)
+  termKey = key;
+  termCard.hidden = termStrip.hidden = !rows.length;
+  const used = rows.filter(x => x.use), busy = rows.filter(x => x.state === 'busy').length;
+  const sum = used.reduce((a, x) => a + x.use.pct, 0);
+  const pct = v => v >= 0.5 ? `${Math.round(v)}%` : '<1%';
+  const pill = $('.pill', termCard);
+  pill.textContent = used.length ? `${used[0].use.span} 중 ${pct(sum)}` : busy ? `${busy}개 답변 중` : '모두 끝남';
+  pill.title = used.length ? `열린 세션들이 지금 ${used[0].use.span} 사용률 중 쓴 몫의 합(추정)` : '';
+  const dot = x => { const d = document.createElement('i'); d.className = `td ${x.state}`; return d; };
+  const top = Math.max(1, ...used.map(x => x.use.pct));  // 막대는 가장 많이 쓴 세션을 기준으로
+  const shownRows = rows.length > TERM_ROWS + 1 ? rows.slice(0, TERM_ROWS) : rows, rest = rows.slice(shownRows.length);
+  $('.tlist', termCard).replaceChildren(...shownRows.map(x => {
+    const r = document.createElement('div'); r.className = `trow ${x.state}`;
+    r.dataset.id = x.id; r.tabIndex = 0; r.setAttribute('role', 'button');
+    const where = x.folder && x.folder !== x.name ? `${x.name} · ${x.folder}` : x.name;
+    const n = document.createElement('b'), e = document.createElement('em');
+    n.textContent = x.name;
+    const mins = longMin(x), tm = document.createElement('span');  // 오래 답하는 세션만 걸린 시간을 보인다
+    tm.className = 'tm long'; tm.textContent = mins >= TERM_LONG ? (mins >= 60 ? `${Math.floor(mins / 60)}시간 ${mins % 60}분째` : `${mins}분째`) : '';
+    if (x.use) {  // 지금 창 사용률 중 이 세션 몫(추정)
+      e.textContent = pct(x.use.pct);
+      e.classList.toggle('hot', x.use.pct >= 10);
+      e.classList.toggle('low', x.use.pct < 1);
+    }
+    r.title = `${where} · ${x.text}` + (x.use ? `\n${x.use.span} 사용률 중 이 세션 몫 ≈${x.use.pct.toFixed(1)}% (추정)` : '')
+      + (x.use && x.use.rate ? `\n최근 30분 속도 시간당 ${x.use.rate.toFixed(1)}%p` : '')
+      + (x.state === 'busy' && x.use && x.use.task != null ? `\n이번 작업 지금까지 ${x.use.task.toFixed(1)}%` : '')
+      + (x.state !== 'busy' && x.task != null ? `\n마지막 작업 ${x.task.toFixed(1)}%` : '')
+      + '\n누르면 이 터미널 창으로';
+    const b = document.createElement('i'); b.className = 'tb';
+    if (x.use) { const f = document.createElement('i'); f.style.width = clamp(x.use.pct / top * 100, 3, 100) + '%'; b.append(f); b.classList.toggle('low', x.use.pct < 1); }
+    else b.style.visibility = 'hidden';
+    r.append(dot(x), n, ...(tm.textContent ? [tm] : []), b, e); return r;
+  }), ...(rest.length ? [(() => {
+    const r = document.createElement('div'); r.className = 'trow more';
+    const restPct = rest.reduce((a, x) => a + (x.use ? x.use.pct : 0), 0);
+    r.textContent = `그 밖의 세션 ${rest.length}개 · ${pct(restPct)}`;
+    r.title = rest.map(x => x.name).join(', ');
+    return r;
+  })()] : []));
+  termStrip.replaceChildren(...rows.map(x => { const d = dot(x); d.classList.toggle('ping', x.ping); d.title = `${x.name} · ${x.text}`; return d; }));
+}
+
 function render(changed) {
   const t = Date.now() / 1000;
   DAY_HOUR = cfg.day_reset_hour ?? 6;
@@ -980,7 +1300,7 @@ function render(changed) {
     const eb = $('.err', u.d); eb.hidden = !note; eb.textContent = note;
     u.c.classList.toggle('stale', stale);
     u.c.title = `${NAMES[k]} · ${age}${stale ? ' · 최신 사용량 확인 필요' : ''}`;
-    $('.chip .cn', u.d).textContent = (k.startsWith('account_') || CUSTOM[k] ? NAMES[k] : (s && s.plan || NAMES[k])) + (err ? ' ⚠' : '');
+    $('.chip .cn', u.d).textContent = (k.startsWith('account_') || CUSTOM[k] ? NAMES[k] : s && s.plan ? `${NAMES[k]} ${s.plan}` : NAMES[k]) + (err ? ' ⚠' : '');
     if (!s) {
       $('.hi', u.d).hidden = $('.hd', u.c).hidden = true;
       const pill = $('.pill', u.d); pill.textContent = err ? '오류' : '불러오는 중'; pill.style.setProperty('--pill', err ? 'var(--crit)' : 'var(--muted)');
@@ -1012,8 +1332,7 @@ function render(changed) {
     else if (!v.active) { big = '대기'; tip = '첫 메시지부터 5시간 시작'; }
     else if (left < 300) { /* 곧 리셋: 카운트다운 */ }
     else if (v.u5 >= 100) { big = `${hm(s.r5)} 풀림`; tip = '한도 도달 · 풀리는 시각'; warn = true; }
-    else if (sure && f.eta && f.eta < s.r5) { big = `${hm(Math.round(f.eta / 300) * 300)} 소진`; tip = '지금 속도면 소진되는 시각'; warn = true; }
-    else if (sure && f.rate > 0) { big = `리셋 때 ${Math.min(100, Math.round(v.u5 + f.rate * left / 3600))}%`; tip = '지금 속도로 리셋 때 예상 사용률'; }
+    else if (sure && f.eta && f.eta < s.r5) { warn = true; }  // 큰 글자는 남은 시간, 소진 시각은 아래 예측 줄에
     cdt.textContent = big; cdt.title = tip;
     cdt.classList.toggle('urgent', warn);
     $('.b5 .fill', u.d).style.width = v.u5 + '%'; $('.bw .fill', u.d).style.width = v.uw + '%';
@@ -1029,17 +1348,25 @@ function render(changed) {
     const pill = $('.pill', u.d); pill.textContent = s.has5 === false ? (s.hasw ? '주간' : '추가 한도 확인') : v.state[0]; pill.style.setProperty('--pill', s.has5 === false ? 'var(--muted)' : v.state[1]);
     if (stale) { pill.textContent = '이전 기록'; pill.style.setProperty('--pill', 'var(--warn)'); }
     u.c.classList.toggle('over', v.over); u.d.classList.toggle('over', v.over);
-    const f2 = $('.f2', u.d); f2.textContent = stale ? '주간 예측 · 최신 사용량 확인 필요' : w.txt; f2.title = stale ? '' : w.tip || ''; f2.className = 'f2' + (!stale && w.warn ? ' warn' : '');
-    const wd = $('.wdetail', u.d); wd.textContent = stale ? '' : w.detail || ''; wd.title = stale ? '' : w.tip || ''; wd.hidden = !wd.textContent;
+    // 예측 줄은 하나: 주간이 위험하거나 5시간 창이 없으면 주간, 아니면 지금 5시간 창
+    const use5 = !no5 && v.active && !w.warn, ftxt = use5 ? `5시간 ${f.txt}` : w.txt, fwarn = use5 ? !!f.warn : !!w.warn;
+    const f2 = $('.f2', u.d); f2.textContent = stale ? '최신 사용량 확인 필요' : ftxt; f2.className = 'f2' + (!stale && fwarn ? ' warn' : '');
+    // 접힌 줄 요약: 5시간 % · 주간 %
+    const ms = $('.ms', u.d);
+    ms.innerHTML = '';
+    if (!no5) { ms.append(v.active ? `${v.u5.toFixed(0)}%` : '대기'); const sm = document.createElement('small'); sm.textContent = ` · 주간 ${v.wok ? v.uw.toFixed(0) + '%' : '—'}`; ms.append(sm); }
+    else ms.append(v.wok ? `${v.uw.toFixed(0)}%` : '—');  // 옆 표시가 '주간'이다
+    ms.classList.toggle('hot', hot);
+    ms.title = no5 ? '주간 사용률' : '5시간 사용률 · 주간 사용률';
+    const detailText = s.has5 === false ? (w.detail || '').split(' · ').filter(x => !x.startsWith('오늘')).join(' · ') : w.detail || '';
+    const wd = $('.wdetail', u.d); wd.textContent = '';  // 자세한 설명은 위 줄에 마우스를 올리면 보인다
+    $('.f2', u.d).title = stale ? '' : use5 ? '최근 90분 속도로 본 5시간 창 예측\n' + [w.txt, detailText].filter(Boolean).join(' · ') : [detailText, w.tip].filter(Boolean).join('\n'); wd.title = stale ? '' : w.tip || ''; wd.hidden = !wd.textContent;
     renderExtra(k, s, t);
     const minute = Math.floor(t / 60);
     if (changed[k] || minute !== u.minute) { spark(k, s, v, t, f); u.minute = minute; }
-    const ckey = `${v.active}|${s.r5}|${(s.starts || []).join()}|${cfg.day_reset_hour}|${Math.floor(t / 60)}`;
-    if (s.has5 === false) { $('.cy', u.d).replaceChildren(); u.cyKey = ''; }
-    else if (ckey !== u.cyKey) { cycles(k, s, v, t); u.cyKey = ckey; }
   }
-  renderCredit(t); syncCreditForm();
-  renderTabAlerts();
+  renderCredit(t); syncCreditForm(); renderHf(t); $('#hf-on').checked = !!cfg.hf_enabled; renderTerms(t);
+  renderTabAlerts(); applyOpen(); sizeCompact();
   $('.ft', foot).textContent = fetchedAt ? hm(fetchedAt) : '…';
   $('.ft', foot).title = '마지막 실시간 조회 성공 · 계정별 확인 시각은 카드에 표시';
 }
@@ -1055,7 +1382,21 @@ new ResizeObserver(fit).observe(app);
 
 function setMode(isCompact) {
   body.classList.toggle('compact', isCompact);
+  sizeCompact();
 }
+// 간단히 보기 너비는 고리 줄로만 정한다. max-content 로 두면 줄을 바꿔 아래에 놓인 터미널 점 줄의 너비까지
+// 고리 한 줄에 더해져 오른쪽에 고리 하나만큼 빈 칸이 생긴다
+function sizeCompact() {
+  if (!body.classList.contains('compact')) return;
+  const items = [...compact.children].filter(el => el !== termStrip && el.offsetParent !== null);
+  compact.classList.toggle('many', items.length > 5);
+  if (!items.length) { compact.style.width = ''; return; }
+  const cs = getComputedStyle(compact), gap = parseFloat(cs.columnGap) || 0;
+  const pad = cs.boxSizing === 'border-box' ? parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) : 0;
+  const w = items.reduce((sum, el) => sum + el.getBoundingClientRect().width, 0) + gap * (items.length - 1) + pad;
+  compact.style.width = Math.ceil(w) + 'px';  // 넘치면 max-width(300px)에서 줄을 바꾼다
+}
+new MutationObserver(sizeCompact).observe(body, { attributes: true, attributeFilter: ['class'] });  // 보기를 바꾸는 즉시
 
 // ── double-click / menu ──
 document.addEventListener('dblclick', e => {
@@ -1065,12 +1406,6 @@ document.addEventListener('dblclick', e => {
   if (api) api.set_compact(cfg.compact, true).then(() => setMode(cfg.compact), () => setMode(cfg.compact));
   else setMode(cfg.compact);
 });
-// QR 코드: 폰 카메라가 읽게 테마와 상관없이 흰 바탕에 검은 칸, 둘레에 4칸 여백
-function qrSvg(rows) {
-  const n = rows.length + 8; let d = '';
-  rows.forEach((row, y) => { for (let x = 0; x < row.length; x++) if (row[x] === '1') d += `M${x + 4} ${y + 4}h1v1h-1z`; });
-  return `<svg viewBox="0 0 ${n} ${n}" shape-rendering="crispEdges"><rect width="${n}" height="${n}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
-}
 function syncMenu() {
   for (const key of ['compact', 'topmost', 'startup']) $(`#menu [data-act="${key}"]`).setAttribute('aria-checked', String(!!cfg[key]));
   if (cfg.mac) $('#menu [data-act="startup"] span').textContent = '로그인 시 실행';
@@ -1079,19 +1414,8 @@ function syncMenu() {
   $('#menu [data-act="share"]').setAttribute('aria-checked', String(!!cfg.shared_split));
   for (const el of document.querySelectorAll('#menu [data-share-only]')) el.hidden = !cfg.shared_split;
   for (const b of document.querySelectorAll('#menu [data-act="share-plan"]')) b.setAttribute('aria-checked', String(b.dataset.v === (cfg.share_plan || 'auto')));
-  // 사이클 예약: 켜면 시각을 적는 칸이 보인다
-  $('#menu [data-act="cycle"]').setAttribute('aria-checked', String(!!cfg.cycle_start));
-  $('#cycle-row').hidden = !cfg.cycle_start;
-  const cl = S[WORK.claude || 'claude'];  // 사이클 예약은 작업 계정으로 보낸다
-  $('#cycle-l').hidden = !(cfg.cycle_start && cl && cl.has5 === false);
-  if (document.activeElement !== $('#cycle-times')) $('#cycle-times').value = (cfg.cycle_times || []).join(', ');
-  $('#menu [data-act="boot"]').setAttribute('aria-checked', String(!!cfg.boot_start));
-  // 폰에서 보기: 켜면 폰에서 열 주소(없으면 안내 문구)를 보여 준다
-  $('#menu [data-act="remote"]').setAttribute('aria-checked', String(!!cfg.remote_view));
-  $('#remote-l').hidden = !cfg.remote_view; $('#remote-l').textContent = cfg.remote_url || cfg.remote_msg || '';
-  $('#menu [data-act="remote-copy"]').hidden = !(cfg.remote_view && cfg.remote_url);
-  const qr = cfg.remote_view && cfg.remote_url && cfg.remote_qr || [];
-  $('#remote-qr').hidden = !qr.length; $('#remote-qr').innerHTML = qr.length ? qrSvg(qr) : '';
+  for (const b of document.querySelectorAll('#menu [data-act="opt"]')) b.setAttribute('aria-checked', String(cfg[b.dataset.k] !== false));
+  $('#menu [data-k="term_sound"]').disabled = cfg.term_alert === false;
 }
 // '나만 썼어요' 결과는 메뉴 줄에 잠깐 보인다(간단히 보기에서는 카드가 없다). 자세한 문구는 마우스를 올리면 보인다.
 let soloTimer = 0;
@@ -1139,32 +1463,16 @@ $('#menu').addEventListener('click', async e => {
   else if (act === 'insights') api.open_insights();
   else if (act === 'compact') { cfg.compact = !cfg.compact; api.set_compact(cfg.compact); }
   else if (act === 'topmost') cfg.topmost = await api.toggle_topmost();
+  else if (act === 'opt') { const k = b.dataset.k; cfg[k] = cfg[k] === false; await api.set_option(k, cfg[k]); return syncMenu(); }
   else if (act === 'startup') cfg.startup = await api.toggle_startup();
   else if (act === 'share') { cfg.shared_split = await api.toggle_shared_split(); closeMenu(); setMode(cfg.compact); return; }  // 메뉴 높이가 달라져서 닫는다
   else if (act === 'share-plan') { cfg.share_plan = b.dataset.v; api.set_share_plan(cfg.share_plan); return syncMenu(); }
   else if (act === 'share-solo') { soloResult(await api.calibrate_share(b.dataset.v)); return; }
   else if (act === 'share-reset') { await api.reset_share_calibration(); soloResult({ ok: true, msg: '직접 맞춘 값을 지웠어요' }); return; }
-  else if (act === 'cycle') { const at = menuAt; cfg.cycle_start = await api.toggle_cycle_start(); closeMenu(); openMenu(at); if (cfg.cycle_start) $('#cycle-times').focus(); return; }
-  else if (act === 'boot') cfg.boot_start = await api.toggle_boot_start();
-  else if (act === 'remote') {  // 주소 줄이 생기거나 없어져 메뉴 높이가 달라진다: 같은 자리에 다시 띄운다
-    const r = await api.toggle_remote_view(), at = menuAt;
-    cfg.remote_view = r.on; cfg.remote_url = r.url; cfg.remote_qr = r.qr; cfg.remote_msg = r.msg;
-    closeMenu(); openMenu(at); return;
-  }
-  else if (act === 'remote-copy') {
-    const l = b.querySelector('span');
-    try { await navigator.clipboard.writeText(cfg.remote_url); l.textContent = '복사했어요'; }
-    catch (err) { l.textContent = '복사 실패 · 주소를 직접 입력하세요'; }
-    setTimeout(() => { l.textContent = '주소 복사'; }, 3000); return;
-  }
   else if (act === 'quit') return api.quit();
   else if (act === 'theme') { cfg.theme = b.dataset.v; applyTheme(cfg.theme); api.set_theme(cfg.theme); return syncMenu(); }  // 메뉴는 열어 둔 채 바로 보이게
   closeMenu(); setMode(cfg.compact);
 });
-
-// 예약 시각은 칸을 벗어나거나 Enter 를 누르면 저장하고, 받아들여진 시각으로 다시 적는다
-$('#cycle-times').addEventListener('change', async e => { if (!api) return; cfg.cycle_times = await api.set_cycle_times(e.target.value); e.target.value = cfg.cycle_times.join(', '); });
-$('#cycle-times').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
 
 // ── 처음 실행 안내 ──
 // 설정 파일이 없던 첫 실행(cfg.onboarded === false)에만 뜬다. 고른 대로 한 번에 적용하거나 건너뛴다
@@ -1228,9 +1536,13 @@ async function poll() {
     changed[k] = key !== sig[k]; sig[k] = key;
     S[k] = s; ERR[k] = st.err[k] || null;
   }
-  fetchedAt = st.fetched_at; STATUS = st.status || {}; CREDIT = st.credit || null;
+  fetchedAt = st.fetched_at; STATUS = st.status || {}; CREDIT = st.credit || null; HF = st.hf || null; TERMS = st.terms || [];
   const upd = $('.upd', foot); upd.hidden = !st.update; upd.textContent = st.update ? `새 버전 ${st.update}` : '';
+  UPD = st.update ? { version: st.update, notes: st.update_notes || '', cmd: st.update_cmd || '', url: st.update_url || '' } : null;
+  upd.title = st.update ? '바뀐 내용과 받는 방법 보기' : '';
+  if (!updBox.hidden || !UPD) renderUpdate();
   if (!body.classList.contains('menu')) { cfg = st.cfg; setMode(cfg.compact); applyTheme(cfg.theme); }
+  detail.classList.toggle('east', !!cfg.east);
   if (cfg.onboarded === false && !welcomeState) openWelcome();
   applyHidden();
   render(changed);
