@@ -4,6 +4,7 @@ import json
 import math
 import re
 import tempfile
+import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -285,6 +286,7 @@ class FocusTerminalTest(unittest.TestCase):
         self.assertEqual(api.focus_terminal("42:abc"), {"error": "터미널 창을 찾지 못했어요"})
 
 
+@unittest.skipUnless(sys.platform == "win32", "트레이 알림 클릭은 윈도우(pystray win32) 전용")
 class NotifyClickTest(unittest.TestCase):
     """윈도우 알림을 누르면(NIN_BALLOONUSERCLICK) 마지막 알림의 할 일을 한 번만, 오래된 알림이면 하지 않는다."""
 

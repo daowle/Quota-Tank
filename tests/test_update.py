@@ -98,7 +98,7 @@ class UpdateCommandTest(unittest.TestCase):
     def test_copy_text_uses_clipboard_tool_without_shell(self):
         ns = self.ns
         ns["MAC"], ns["codecs"] = False, __import__("codecs")
-        with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+        with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run,                 mock.patch.object(subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True):  # 맥에서도 윈도우 경로를 시험한다
             self.assertTrue(ns["copy_text"]("git pull"))
         args, kw = run.call_args
         self.assertEqual(args[0], ["clip"])
